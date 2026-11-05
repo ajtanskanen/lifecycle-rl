@@ -586,8 +586,8 @@ class Lifecycle():
             self.episodestats.load_sim(load)
             
         dr,ndr = self.episodestats.get_reward(recomp=False)
-        print('average_discounted_reward',dr)
-        print('average_undiscounted_reward',ndr)
+        #print('average_discounted_reward',dr)
+        #print('average_undiscounted_reward',ndr)
 
         return dr,ndr
 
@@ -601,51 +601,40 @@ class Lifecycle():
         if load is not None:
             self.episodestats.load_sim(load)
             
-        rew=self.episodestats.comp_total_reward(output=False)
+        rew=self.episodestats.comp_total_reward()
+        labels=self.episodestats.labels
             
         q=self.episodestats.comp_budget()
         if include_retwork:
-            tyotulosumma=q['tyotulosumma']
+            tyotulosumma=q[labels['tyotulosumma']]
         else:
-            tyotulosumma=q['tyotulosumma_eielakkeella']
+            tyotulosumma=q[labels['tyotulosumma eielakkeella']]
         
         if grouped:
-            q2=self.episodestats.comp_participants(include_retwork=include_retwork,grouped=True,g=g)
-            #kokotyossa,osatyossa=self.episodestats.comp_parttime_aggregate(grouped=grouped,g=g)
-            htv=q2['htv']
-            kokotyossa,osatyossa,tyot=self.episodestats.comp_employment_groupstats(g=g,include_retwork=include_retwork,grouped=True)
-            palkansaajia=kokotyossa+osatyossa
-            kokotyossa=kokotyossa/palkansaajia
-            osatyossa=osatyossa/palkansaajia
+            q2=self.episodestats.comp_participants_by_group(include_retwork=include_retwork,g=g)
         else:
             q2=self.episodestats.comp_participants(include_retwork=include_retwork,grouped=False)
-            #kokotyossa,osatyossa=self.episodestats.comp_parttime_aggregate(grouped=False)
-            htv=q2['htv']
-            kokotyossa,osatyossa,tyot=self.episodestats.comp_employment_groupstats(grouped=False,include_retwork=include_retwork)
-            palkansaajia=kokotyossa+osatyossa
-            kokotyossa=kokotyossa/palkansaajia
-            osatyossa=osatyossa/palkansaajia
+
+        htv=q2[labels['palkansaajia']]
+        kokotyossa,osatyossa,tyot=self.episodestats.comp_employment_groupstats(g=g,include_retwork=include_retwork,grouped=grouped)
+        palkansaajia=kokotyossa+osatyossa
+        osatyossa=osatyossa/palkansaajia
         
-        muut_tulot=q['muut tulot']
-        tC=0.2*max(0,q['tyotulosumma']-q['verot+maksut'])
-        if grouped:
-            kiila,qc=self.episodestats.comp_verokiila()
-            kiila2,qcb=self.episodestats.comp_verokiila_kaikki_ansiot()
-        else:
-            kiila,qc=self.episodestats.comp_verokiila()
-            kiila2,qcb=self.episodestats.comp_verokiila_kaikki_ansiot()
+        muut_tulot=q[labels['muut tulot']]
+        kiila,qc=self.episodestats.comp_verokiila()
+        kiila2,qcb=self.episodestats.comp_verokiila_kaikki_ansiot()
             
         tyollaste,_=self.episodestats.comp_employed_aggregate(grouped=grouped,g=g)
         tyotaste=self.episodestats.comp_unemployed_aggregate(grouped=grouped,g=g)
         menot={}
-        menot['etuusmeno']=q['etuusmeno']
-        menot['tyottomyysmenot']=q['ansiopvraha']
-        menot['kokoelake']=q['kokoelake']
-        menot['asumistuki']=q['asumistuki']
-        menot['toimeentulotuki']=q['toimeentulotuki']
-        menot['muutmenot']=q['opintotuki']+q['isyyspaivaraha']+q['aitiyspaivaraha']+q['sairauspaivaraha']+q['perustulo']+q['kotihoidontuki']
+        menot['etuusmeno']=q[labels['etuusmeno']]
+        menot['tyottomyysmenot']=q[labels['ansiopvraha']]
+        menot['kokoelake']=q[labels['kokoelakemeno']]
+        menot['asumistuki']=q[labels['asumistuki']]
+        menot['toimeentulotuki']=q[labels['toimeentulotuki']]
+        menot['muutmenot']=q[labels['opintotuki']]+q[labels['isyyspaivaraha']]+q[labels['aitiyspaivaraha']]+q[labels['sairauspaivaraha']]+q.get(labels['perustulo'],0.0)+q[labels['kotihoidontuki']]
             
-        return rew,tyotulosumma,q['verot+maksut'],htv,muut_tulot,kiila,tyollaste,tyotaste,palkansaajia,osatyossa,kiila2,menot
+        return rew,tyotulosumma,q[labels['verot+maksut']],htv,muut_tulot,kiila,tyollaste,tyotaste,palkansaajia,osatyossa,kiila2,menot
    
     def load_sim(self,load=None):
         self.episodestats.load_sim(load)
@@ -771,7 +760,7 @@ class Lifecycle():
                batch=1,cont=False,start_from=None,callback_minsteps=None,
                verbose=1,max_grad_norm=None,learning_rate=0.25,log_interval=10,
                learning_schedule='linear',vf=None,arch=None,gae_lambda=None,
-               startage=None,processes=None,entcoef=None,nstep=None):
+               startage=None,processes=None,entcoef=None,nstep=None,normalize_advantage=None,head_mask=False,n_cpu=None):
    
         '''
         run_results
@@ -799,14 +788,14 @@ class Lifecycle():
                                   cont=cont,start_from=start_from,twostage=twostage,
                                   max_grad_norm=max_grad_norm,learning_rate=learning_rate,log_interval=log_interval,
                                   learning_schedule=learning_schedule,vf=vf,arch=arch,gae_lambda=gae_lambda,processes=processes,
-                                  entcoef=entcoef,nstep=nstep)
+                                  entcoef=entcoef,nstep=nstep,normalize_advantage=normalize_advantage,head_mask=head_mask,n_cpu=n_cpu)
             else:
                 self.train_protocol(rlmodel=rlmodel,steps=steps,verbose=verbose,
                                  debug=debug,batch=batch,cont=cont,
                                  save=save,twostage=twostage,
                                  max_grad_norm=max_grad_norm,learning_rate=learning_rate,log_interval=log_interval,
                                  learning_schedule=learning_schedule,vf=vf,arch=arch,gae_lambda=gae_lambda,processes=processes,
-                                 entcoef=entcoef,nstep=nstep)
+                                 entcoef=entcoef,nstep=nstep,normalize_advantage=normalize_advantage,head_mask=head_mask,n_cpu=n_cpu)
         if predict:
             #print('predict...')
             self.predict_protocol(pop=pop,rlmodel=rlmodel,load=save,startage=startage,
@@ -816,7 +805,7 @@ class Lifecycle():
                debug=False,batch=1,cont=False,twostage=False,log_interval=10,
                start_from=None,save='best3',verbose=1,max_grad_norm=None,
                learning_rate=0.25,learning_schedule='linear',vf=None,arch=None,gae_lambda=None,processes=None,
-               entcoef=None,nstep=None):
+               entcoef=None,nstep=None,normalize_advantage=None,head_mask=False,n_cpu=None):
         '''
         run_protocol
 
@@ -834,11 +823,11 @@ class Lifecycle():
             self.runner.train(steps=steps,cont=cont,rlmodel=rlmodel,save=tmpname,batch=batch,debug=debug,
                         start_from=start_from,use_callback=False,use_vecmonitor=False,
                         log_interval=log_interval,verbose=1,vf=vf,arch=arch,gae_lambda=gae_lambda,
-                        max_grad_norm=max_grad_norm,learning_rate=learning_rate,learning_schedule=learning_schedule,processes=processes,entcoef=entcoef,nstep=nstep)
+                        max_grad_norm=max_grad_norm,learning_rate=learning_rate,learning_schedule=learning_schedule,processes=processes,entcoef=entcoef,nstep=nstep,normalize_advantage=normalize_advantage,head_mask=head_mask,n_cpu=n_cpu)
         else:
             self.runner.train(steps=steps,cont=False,rlmodel=rlmodel,save=tmpname,batch=batch,debug=debug,vf=vf,arch=arch,
                         use_callback=False,use_vecmonitor=False,log_interval=log_interval,verbose=1,gae_lambda=gae_lambda,
-                        max_grad_norm=max_grad_norm,learning_rate=learning_rate,learning_schedule=learning_schedule,processes=processes,entcoef=entcoef,nstep=nstep)
+                        max_grad_norm=max_grad_norm,learning_rate=learning_rate,learning_schedule=learning_schedule,processes=processes,entcoef=entcoef,nstep=nstep,normalize_advantage=normalize_advantage,head_mask=head_mask,n_cpu=n_cpu)
 
     def predict_protocol(self,pop: float=1_00,rlmodel: str='acktr',results: str='results/simut_res',arch=None,
                          load: str='saved/malli',debug: bool=False,deterministic: bool=False,startage: float=None,processes: int=None,nstep: int=None):
@@ -868,7 +857,7 @@ class Lifecycle():
                deterministic=True,train=True,predict=True,batch=1,cont=False,
                start_from=None,twostage=False,callback_minsteps=None,
                stats_results='results/distrib_stats',startn=None,verbose=1,
-               learning_rate=0.25,learning_schedule='linear',log_interval=100,entcoef=None,nstep=None):
+               learning_rate=0.25,learning_schedule='linear',log_interval=100,entcoef=None,nstep=None,normalize_advantage=None,head_mask=False,n_cpu=None):
    
         '''
         run_verify
@@ -893,7 +882,7 @@ class Lifecycle():
                deterministic=deterministic,train=train,predict=predict,
                batch=batch,cont=cont,start_from=start_from,
                callback_minsteps=callback_minsteps,verbose=verbose,learning_rate=learning_rate,
-               learning_schedule=learning_schedule,log_interval=log_interval,entcoef=entcoef,nstep=nstep)
+               learning_schedule=learning_schedule,log_interval=log_interval,entcoef=entcoef,nstep=nstep,normalize_advantage=normalize_advantage,head_mask=head_mask,n_cpu=n_cpu)
 
         #self.render_distrib(load=results,n=n,stats_results=stats_results)
             
@@ -1148,7 +1137,7 @@ class Lifecycle():
         return self.episodestats.comp_taxratios(grouped=grouped)
         
     def comp_verokiila(self,grouped=True):
-        return self.episodestats.comp_verokiila(grouped=grouped)
+        return self.episodestats.comp_verokiila()
 
     def combine_results(self,results=None):
         '''

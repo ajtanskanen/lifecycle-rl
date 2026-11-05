@@ -46,7 +46,7 @@ class runner_stablebaselines3():
         self.share_features_extractor = True
         # ACKTR: lista antaa actorille ja criticille samankokoiset erilliset rungot,
         # dict(pi=[...],vf=[...]) eri kokoiset, esim. dict(pi=[256, 256, 64],vf=[512, 256, 64])
-        self.default_arch = dict(pi=[128, 128, 16], vf=[256, 256, 16]) # [256, 256, 64] # [256, 256, 16] 
+        self.default_arch = dict(pi=[192, 128, 32], vf=[256, 256, 64]) # [256, 256, 64] # [256, 256, 16] 
         
         self.env = gym.make(self.environment,kwargs=self.gym_kwargs)
         self.n_employment,self.n_acts=self.env.unwrapped.get_n_states()
@@ -144,7 +144,7 @@ class runner_stablebaselines3():
 
     def setup_rlmodel(self,rlmodel,loadname,env,batch,policy_kwargs,learning_rate,
                       cont,max_grad_norm=None,tensorboard=False,verbose=2,n_cpu=1,
-                      learning_schedule='constant',vf=None,gae_lambda=0.95,device="cpu",entcoef=None,nstep=None): # linear -> constant
+                      learning_schedule='constant',vf=None,gae_lambda=0.95,device="cpu",entcoef=None,nstep=None,normalize_advantage=None,head_mask=False): # linear -> constant
         '''
         Alustaa RL-mallin ajoa varten
         '''
@@ -155,6 +155,10 @@ class runner_stablebaselines3():
         #    learning_rate=0.25*learning_rate
             
         scaled_learning_rate=learning_rate
+        # None: ACKTR:n oletus uudelle mallille, tallennettu arvo jatkettaessa
+        normadv={} if normalize_advantage is None else dict(normalize_advantage=normalize_advantage)
+        # head_mask=False (oletus): kaikki toimintopäät opetetaan joka askeleella, vaikka valinta ei vaikuttaisi
+        head_mask_key=self.head_mask_key(env) if head_mask else None
         print('batch {} learning rate {} scaled {} n_cpu {}'.format(batch,learning_rate,
             scaled_learning_rate,n_cpu))
 
@@ -174,7 +178,7 @@ class runner_stablebaselines3():
             elif rlmodel in set(['acktr','ACKTR','leaky_acktr','lnacktr']): # verkon rakenne tulee tallennetusta mallista
                 learn_steps = batch * nstep
                 max_grad_norm = 0.1
-                kfac_clip = 0.001
+                kfac_clip = 0.001 # 0.001
                 if vf is not None:
                     vf_coef=vf
                 else:
@@ -190,7 +194,7 @@ class runner_stablebaselines3():
                 model = ACKTR.load(loadname, env=env, verbose=verbose,gamma=self.gamma,n_steps=learn_steps,kfac_clip=kfac_clip,
                                    learning_rate=make_sb2_lr_schedule(scaled_learning_rate,learning_schedule),ent_coef=ent_coef,
                                    vf_coef=vf_coef,gae_lambda=gae_lambda,max_grad_norm=max_grad_norm,device=device,net_arch=self.default_arch,
-                                   head_mask_key=self.head_mask_key(env))
+                                   head_mask_key=head_mask_key,**normadv)
             elif rlmodel in set(['a2c','A2C']):
                 learn_steps = batch * 4
                 model = A2C.load(loadname, env=env, verbose=verbose,gamma=self.gamma,n_steps=learn_steps,learning_rate=scaled_learning_rate,device=device)
@@ -211,7 +215,7 @@ class runner_stablebaselines3():
             elif rlmodel in set(['acktr','ACKTR','leaky_acktr','lnacktr']):
                 learn_steps = batch * nstep
                 max_grad_norm = 0.1
-                kfac_clip = 0.001
+                kfac_clip = 0.001 # 0.001
                 if vf is not None:
                     vf_coef=vf
                 else:
@@ -236,7 +240,7 @@ class runner_stablebaselines3():
                     trunk = dict(net_arch=self.default_arch)
                 model = ACKTR('MlpPolicy', env, verbose=verbose,gamma=self.gamma,n_steps=learn_steps,kfac_clip=kfac_clip,learning_rate=scaled_learning_rate,ent_coef=ent_coef,
                             max_grad_norm=max_grad_norm,gae_lambda=gae_lambda,vf_coef=vf_coef,policy_kwargs=acktr_policy_kwargs,device=device,
-                            activation_fn=activation_fn,lr_schedule=learning_schedule,head_mask_key=self.head_mask_key(env),**trunk)
+                            activation_fn=activation_fn,lr_schedule=learning_schedule,head_mask_key=head_mask_key,**normadv,**trunk)
             elif rlmodel in set(['a2c','A2C']):
                 learn_steps = batch * 4
                 model = A2C('MlpPolicy', env, verbose=verbose,gamma=self.gamma,n_steps=learn_steps,learning_rate=scaled_learning_rate,policy_kwargs=policy_kwargs,device=device)
@@ -249,9 +253,12 @@ class runner_stablebaselines3():
                 save='saved/malli',pop=None,batch=1,max_grad_norm=None,learning_rate=0.25,
                 start_from=None,max_n_cpu=1000,use_vecmonitor=False,
                 bestname='tmp/best2',use_callback=False,log_interval=100,verbose=1,plotdebug=False,
-                learning_schedule='constant',vf=None,arch=None,gae_lambda=None,processes=None,entcoef=None,nstep=None): # linear -> constant
+                learning_schedule='constant',vf=None,arch=None,gae_lambda=None,processes=None,entcoef=None,
+                nstep=None,normalize_advantage=None,head_mask=False,n_cpu=None): # linear -> constant
         '''
         Opetusrutiini
+
+        n_cpu: rinnakkaisten ympäristöjen määrä. None: oletus 4, enintään processes
         '''
         self.best_mean_reward, self.n_steps = -np.inf, 0
 
@@ -271,13 +278,19 @@ class runner_stablebaselines3():
                                 self.env,self.minimal,self.min_age,self.max_age,self.min_retirementage,self.year)
 
         # multiprocess environment
-        policy_kwargs,n_cpu=self.get_multiprocess_env(self.rlmodel,debug=debug,arch=arch)  
+        policy_kwargs,default_n_cpu=self.get_multiprocess_env(self.rlmodel,debug=debug,arch=arch)  
 
         self.savename=save
-        n_cpu=min(max_n_cpu,n_cpu)
 
-        if self.args['processes'] is not None:
-            n_cpu = min(self.args['processes'],n_cpu)
+        if n_cpu is None:
+            n_cpu=min(max_n_cpu,default_n_cpu)
+
+            if self.args['processes'] is not None:
+                n_cpu = min(self.args['processes'],n_cpu)
+        elif n_cpu<1:
+            raise ValueError('n_cpu must be at least 1')
+        elif debug:
+            n_cpu=1
 
         print('n_cpu',n_cpu)
 
@@ -296,7 +309,7 @@ class runner_stablebaselines3():
 
         model=self.setup_rlmodel(self.rlmodel,start_from,env,batch,policy_kwargs,learning_rate,
                                 cont,max_grad_norm=max_grad_norm,verbose=verbose,n_cpu=n_cpu,
-                                learning_schedule=learning_schedule,vf=vf,gae_lambda=gae_lambda,entcoef=entcoef,nstep=nstep)
+                                learning_schedule=learning_schedule,vf=vf,gae_lambda=gae_lambda,entcoef=entcoef,nstep=nstep,normalize_advantage=normalize_advantage,head_mask=head_mask)
         print('training..')
 
         if use_callback: # tässä ongelma, vecmonitor toimii => kuitenkin monta callbackia

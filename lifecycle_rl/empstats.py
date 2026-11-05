@@ -30,6 +30,37 @@ class Empstats():
         else:
             return self.emp_stats_tyovoimatutkimus(g=g)
         
+    def emp_stats_family(self,g=0):
+        '''
+        työssä olevien osuus väestöstä (18-64-vuotiaat) perheaseman mukaan
+        g: 0 kaikki, 1 naiset, 2 miehet (kuten emp_stats)
+        Palauttaa dictin: sinkut (kaikki parisuhteen ulkopuolella), parit, parit_lapsia, parit_ei_lapsia, yksinhuoltajat
+
+        Lähde: Tilastokeskus, Työssäkäynti 2016 (ennakkotieto), liitetaulukko 4
+        https://stat.fi/til/tyokay/2016/03/tyokay_2016_03_2017-12-19_tau_004_fi.html
+        Väestöpainot: Tilastokeskus, StatFin / Perheet / 12c6, 18-64-vuotiaat 31.12.2016 (koko maa)
+        Avointa ikä- tai vuosikohtaista taulukkoa ei löytynyt, joten vuoden 2016 luvut pätevät kaikille vuosille.
+        Tilastoluokka "muut" on perheaseman lapset, laitosväestö ja luokittelemattomat.
+        '''
+        # luokat: perheisiin kuulumattomat, puoliso ei lapsia, puoliso ja lapsia, äiti/isä ei puolisoa, muut
+        emp=np.array([[61.9,71.1,79.5,68.6,40.6],  # naiset
+                      [54.9,70.7,86.4,74.8,38.9]])/100 # miehet
+        vaesto=np.array([[377160,473784,526822,132237,108239],  # naiset
+                         [492859,430882,517055, 26275,196104]],dtype=float) # miehet
+        if g==1:
+            rivit=[0]
+        elif g==2:
+            rivit=[1]
+        else:
+            rivit=[0,1]
+
+        emp,vaesto=emp[rivit,:],vaesto[rivit,:]
+        def osuus(luokat):
+            return np.sum(emp[:,luokat]*vaesto[:,luokat])/np.sum(vaesto[:,luokat])
+
+        return {'sinkut': osuus([0,3,4]),'parit': osuus([1,2]),'parit_lapsia': osuus([2]),
+                'parit_ei_lapsia': osuus([1]),'yksinhuoltajat': osuus([3])}
+
     def emp_stats_tyossakayntitutkimus(self,g=0):
         '''
         työssä olevien osuus väestöstö

@@ -458,6 +458,7 @@ class EpisodeStats():
         
         self.empstate += cc.empstate
         self.emp_htv += cc.emp_htv
+        self.infostats_pt_act += cc.infostats_pt_act
         self.gempstate += cc.gempstate
         self.deceiced += cc.deceiced
         self.alive += cc.alive
@@ -570,7 +571,7 @@ class EpisodeStats():
             self.infostats_pop_children_under3 = np.append(self.infostats_pop_children_under3[:,:self.n_pop],cc.infostats_pop_children_under3[:,:cc.n_pop],axis=1)
             self.infostats_pop_children_under7 = np.append(self.infostats_pop_children_under7[:,:self.n_pop],cc.infostats_pop_children_under7[:,:cc.n_pop],axis=1)
             self.infostats_pop_children_under18 = np.append(self.infostats_pop_children_under18[:,:self.n_pop],cc.infostats_pop_children_under18[:,:cc.n_pop],axis=1)
-            self.pop_actions = np.append(self.pop_actions,cc.pop_actions[:,:cc.n_pop],axis=1)
+            self.pop_actions = np.append(self.pop_actions[:,:self.n_pop],cc.pop_actions[:,:cc.n_pop],axis=1)
             self.pop_predrew = np.append(self.pop_predrew[:,:self.n_pop],cc.pop_predrew[:,:cc.n_pop],axis=1)
             self.stat_pop_diswage5y = np.append(self.stat_pop_diswage5y[:self.n_pop,:],cc.stat_pop_diswage5y[:cc.n_pop,:],axis=0)
             self.infostats_pop_puoliso = np.append(self.infostats_pop_puoliso[:,:self.n_pop],cc.infostats_pop_puoliso[:,:cc.n_pop],axis=1)
@@ -2195,7 +2196,7 @@ class EpisodeStats():
             _,_,_,_,_,_,p_tila_vanha,_,_,\
             _,_,_,_,_,_,_,_,_,_,\
             _,_,_,_,_,_,_,_,_,_,\
-            _,_,_,_,_,_,_,_,_,_,_,_,_,_,\
+            _,_,_,_,_,_,_,_,_,_,_,_,\
             _,_,_,_,_,_,_,_\
             =self.env.unwrapped.states.state_decode(state) # current employment state
             
@@ -2204,11 +2205,12 @@ class EpisodeStats():
             unemp_left,aa,toe58,ove,jasen,puoliso,p_tila,p_w,p_newpen,\
             p_wr,p_te_maksussa,p_nw,p_bu,p_unemp_benefit_left,p_unemp_after_ra,p_uw,p_uwr,p_aa,p_toe58,\
             p_toe,p_toekesto,p_ura,p_tis,p_pink,p_ove,kansanelake,p_kansanelake,paidpens,p_paidpens,\
-            nw,old_pw,s_old_pw,pt_act,s_pt_act,wbasis,s_wbasis,m_lleft,s_lleft,m_ud,s_ud,\
+            nw,old_pw,s_old_pw,wbasis,s_wbasis,m_lleft,s_lleft,m_ud,s_ud,\
             time_to_marriage,time_to_divorce,until_birth,\
             main_until_student,spouse_until_student,main_until_outsider,spouse_until_outsider,main_karenssi,spouse_karenssi,\
             main_hc,p_hc\
             =self.env.unwrapped.states.state_decode(newstate)
+        pt_act,s_pt_act = q['omat_pt_act'],q['puoliso_pt_act'] # tuntivalinta ei ole tilassa
 
         t=round((a2-self.min_age)*self.inv_timestep)#-1
         if a2>a and newemp>=0: # new state is not reset (age2>age) 
@@ -3013,8 +3015,8 @@ class EpisodeStats():
             self.infostats_npv0=f['infostats_npv0'][()]
 
         if 'infostats_irr_tyel_full' in f.keys():
-            self.infostats_irr=f['infostats_irr_tyel_full'][()]
-            self.infostats_irr=f['infostats_irr_tyel_reduced'][()]
+            self.infostats_irr_tyel_full=f['infostats_irr_tyel_full'][()]
+            self.infostats_irr_tyel_reduced=f['infostats_irr_tyel_reduced'][()]
 
         if 'infostats_humancapital' in f.keys():
             self.infostats_humancapital=f['infostats_humancapital'][()]
@@ -3104,11 +3106,17 @@ class EpisodeStats():
             
         if 'infostats_pop_potential_wage' in f.keys():
             self.infostats_pop_potential_wage=f['infostats_pop_potential_wage'][()]
+
+        if 'pop_actions' in f.keys():
+            self.pop_actions=f['pop_actions'][()]
+
+        if 'infostats_wagetaxes_group' in f.keys():
+            self.infostats_wagetaxes_group=f['infostats_wagetaxes_group'][()]
             
         if 'initial_reward' in f.keys():
             self.initial_reward=f['initial_reward'][()]
             self.average_discounted_reward=f['average_discounted_reward'][()]
-            self.rewards_computed=f['rewards_computed'][()]
+            self.rewards_computed=False # vanhoissa tiedostoissa diskontattu palkkio on keskiarvo kaikkien ikien yli
 
         if 'average_undiscounted_reward' in f.keys():
             self.average_undiscounted_reward=f['average_undiscounted_reward'][()]
@@ -3297,6 +3305,7 @@ class EpisodeStats():
             q[self.labels['verot+maksut']] = q[self.labels['sairausvakuutusmaksu']] + q[self.labels['pvhoitomaksu']] + q[self.labels['ylevero']] + q[self.labels['tyottomyysvakuutusmaksu']] + \
                 q[self.labels['valtionvero']] + q[self.labels['kunnallisvero']] + q[self.labels['ptel']]
             q[self.labels['verot+maksut+alv']] = q[self.labels['verot+maksut']]+q[self.labels['alv']]
+            q[self.labels['muut tulot']] = q[self.labels['etuusmeno']]-q[self.labels['verot+maksut+alv']]
             q[self.labels['verot+maksut+alv+ta']] = q[self.labels['verot+maksut+alv']]+q[self.labels['ta_maksut_elake']] + q[self.labels['ta_maksut_muut']]
             q[self.labels['julkinen talous, netto']] = q[self.labels['verot+maksut+alv+ta']] - q[self.labels['etuusmeno']]
         else:
@@ -3313,6 +3322,7 @@ class EpisodeStats():
             q[self.labels['verot+maksut']] = q[self.labels['sairausvakuutusmaksu']] + q[self.labels['pvhoitomaksu']] + q[self.labels['ylevero']] + q[self.labels['tyottomyysvakuutusmaksu']] + \
                 q[self.labels['valtionvero']] + q[self.labels['kunnallisvero']] + q[self.labels['ptel']]
             q[self.labels['verot+maksut+alv']] = q[self.labels['verot+maksut']]+q[self.labels['alv']]
+            q[self.labels['muut tulot']] = q[self.labels['etuusmeno']]-q[self.labels['verot+maksut+alv']]
             q[self.labels['verot+maksut+alv+ta']] = q[self.labels['verot+maksut+alv']]+q[self.labels['ta_maksut_elake']] + q[self.labels['ta_maksut_muut']]
             q[self.labels['julkinen talous, netto']] = q[self.labels['verot+maksut+alv+ta']] - q[self.labels['etuusmeno']]
 
@@ -3547,54 +3557,6 @@ class EpisodeStats():
 
         return a_ps,a_ps_norw
     
-    def comp_palkkasumma_new(self,start=18,end=68,grouped=False,scale_time=True):
-        '''
-        Computes the sum of actually paid wages either by groups or as an aggregate
-        Not used
-        '''
-        demog2=self.empstats.get_demog()
-
-        if not self.save_pop:
-            if grouped:
-                print('comp_palkkasumma: not enough data for exact grouping (save_pop=False)')
-                return
-            else:
-                scalex=demog2/self.alive
-                return np.sum(self.infostats_palkkatulo*scalex)
-
-        if scale_time:
-            scale=self.timestep
-        else:
-            scale=1.0
-
-        min_cage=self.map_age(start)
-        max_cage=self.map_age_end(end)
-
-        scalex=demog2/self.alive
-        ps = np.zeros((self.n_time,6))
-        ps_norw = np.zeros((self.n_time,6))
-        a_ps = np.zeros(6)
-        a_ps_norw = np.zeros(6)
-        for k in range(self.n_pop):
-            g=int(self.infostats_group[k,0])
-            for t in range(min_cage,max_cage):
-                e=int(self.popempstate[t,k])
-                if e in set([1,10,16]):
-                    ps[t,g] += self.infostats_pop_wage[t,k]
-                    ps_norw[t,g] += self.infostats_pop_wage[t,k]
-                elif e in set([8,9]):
-                    ps[t,g] += self.infostats_pop_wage[t,k]
-
-        if grouped:
-            for g in range(6):
-                a_ps[g] = np.sum(scalex[min_cage:max_cage,0]*ps[min_cage:max_cage,g])
-                a_ps_norw[g] = np.sum(scalex[min_cage:max_cage,0]*ps_norw[min_cage:max_cage,g])
-        else:
-            a_ps = np.sum(scalex[min_cage:max_cage,0]*ps[min_cage:max_cage,0])
-            a_ps_norw = np.sum(scalex[min_cage:max_cage,0]*ps_norw[min_cage:max_cage,0])
-
-        return a_ps,a_ps_norw    
-        
     def comp_potential_palkkasumma(self,start=18,end=70,grouped=False,scale_time=True,full=False,include_kela=False):
         '''
         Laskee menetetyn palkkasumman joko tiloittain tai aggregaattina
@@ -3918,7 +3880,7 @@ class EpisodeStats():
             tyot_osuus=emp[:,0]/np.sum(emp,1)
         else:
             if per_pop:
-                nn = self.alive[:,0]
+                nn = self.galive[:,g] if grouped else self.alive[:,0]
             else:
                 nn = self.comp_workforce(emp)
 
@@ -4152,7 +4114,7 @@ class EpisodeStats():
 
         return tyoll_osuus,htv_osuus         
 
-    def comp_employed_aggregate(self,emp=None,start=20,end=63.5,grouped=False,g=0,muut=None):
+    def comp_employed_aggregate(self,emp=None,start=20,end=63.5,grouped=False,g=0,muut=None,emp_htv=None):
         if emp is None:
             if grouped:
                 emp=self.gempstate[:,:,g]
@@ -4163,34 +4125,46 @@ class EpisodeStats():
             nn = np.sum(emp,1)
             tyoll_osuus=(emp[:,1]+emp[:,3])/nn
             htv_osuus=(emp[:,1]+0.5*emp[:,3])/nn
-        elif self.fullhtv:
-            # työllisiksi lasketaan kokoaikatyössä olevat, osa-aikaiset, ve+työ, ve+osatyö
-            # isyysvapaalla olevat jötetty pois, vaikka vapaa kestöö alle 3kk
-            tyoll_osuus=(emp[:,1]+emp[:,5]+emp[:,6]+emp[:,8]+emp[:,9]+emp[:,10]+emp[:,14])
-            htv_osuus=(emp_htv[:,1]+emp_htv[:,8]+emp_htv[:,9]+emp_htv[:,10])
-            nn=self.alive
-
-            if muut is not None:
-                tyoll_osuus += muut
-
-            tyoll_osuus /= nn
         else:
-            # työllisiksi lasketaan kokoaikatyössä olevat, osa-aikaiset, ve+työ, ve+osatyö
-            # isyysvapaalla olevat jötetty pois, vaikka vapaa kestöö alle 3kk
-            nn=self.alive
-            tyoll_osuus=(emp[:,1]+emp[:,8]+emp[:,9]+emp[:,10]+emp[:,5]+emp[:,6]+emp[:,14])
-            htv_osuus=(emp[:,1]+0.5*emp[:,8]+emp[:,9]+0.5*emp[:,10])/nn
+            # työllisiksi lasketaan kokoaikatyössä olevat, osa-aikaiset, ve+työ, ve+osatyö ja vanhempainvapaat
+            nn=self.galive[:,g] if grouped else self.alive[:,0]
+            tyoll_osuus=(emp[:,1]+emp[:,5]+emp[:,6]+emp[:,8]+emp[:,9]+emp[:,10]+emp[:,14])
+            if self.fullhtv:
+                if emp_htv is None:
+                    emp_htv=self.emp_htv[:,g,:] if grouped else np.sum(self.emp_htv,axis=1)
+                htv_osuus=(emp_htv[:,1]+emp_htv[:,8]+emp_htv[:,9]+emp_htv[:,10])/nn
+            else:
+                htv_osuus=(emp[:,1]+0.5*emp[:,8]+emp[:,9]+0.5*emp[:,10])/nn
 
             if muut is not None:
-                tyoll_osuus += muut
+                tyoll_osuus = tyoll_osuus+muut
 
-            tyoll_osuus /= nn
+            tyoll_osuus = tyoll_osuus/nn
 
         htv_osuus=self.comp_state_stats(htv_osuus,start=start,end=end)
         tyoll_osuus=self.comp_state_stats(tyoll_osuus,start=start,end=end)
 
         return tyoll_osuus,htv_osuus
-    
+
+    def comp_employment_groupstats(self,g=0,include_retwork=True,grouped=True):
+        '''
+        Kokoaikatyössä, osa-aikatyössä ja työttömänä olevat väestötasolla (henkilövuosia vuodessa, ei htv),
+        joko ryhmälle g tai kaikille
+        '''
+        if grouped:
+            emp=self.scale_by_group(self.gempstate,g=g,axis=2)
+        else:
+            emp=self.scale_by_sex(self.gempstate,axis=2)
+
+        if include_retwork:
+            kokotyossa=np.sum(emp[:,[1,9]])
+            osatyossa=np.sum(emp[:,[8,10]])
+        else:
+            kokotyossa=np.sum(emp[:,1])
+            osatyossa=np.sum(emp[:,10])
+
+        return kokotyossa,osatyossa,np.sum(emp[:,[0,4,13]])
+
     def comp_employment_stats(self,scale_time=True,returns=False):
         demog2=self.empstats.get_demog()
 
@@ -5776,6 +5750,28 @@ class EpisodeStats():
 
         return vv_osuus,kv_osuus,v_osuus
 
+    def group_taxes(self,ratios):
+        '''
+        Tilakohtaiset luvut ryhmiin: 0 etuudella olevat, 1 työssä, 2 eläkkeellä, 3 työssä ja ve+työ
+        '''
+        if len(ratios.shape)>1:
+            vv_osuus = np.zeros((ratios.shape[0],5))
+            vv_osuus[:,0] = ratios[:,0]+ratios[:,4]+ratios[:,5]+ratios[:,6]+\
+                          ratios[:,7]+ratios[:,11]+\
+                          ratios[:,12]+ratios[:,13]+ratios[:,16]
+            vv_osuus[:,1] = ratios[:,1]+ratios[:,10]
+            vv_osuus[:,2] = ratios[:,2]+ratios[:,3]+ratios[:,8]+ratios[:,9]
+            vv_osuus[:,3] = ratios[:,1]+ratios[:,10]+ratios[:,8]+ratios[:,9]
+        else:
+            vv_osuus = np.zeros((4))
+            vv_osuus[0] = ratios[0]+ratios[4]+ratios[5]+ratios[6]+\
+                          ratios[7]+ratios[11]+\
+                          ratios[12]+ratios[13]+ratios[16]
+            vv_osuus[1] = ratios[1]+ratios[10]
+            vv_osuus[2] = ratios[2]+ratios[3]+ratios[8]+ratios[9]
+            vv_osuus[3] = ratios[1]+ratios[10]+ratios[8]+ratios[9]
+        return vv_osuus
+
     def comp_verokiila(self,include_retwork=True,debug=False):
         '''
         Computes the tax effect as in Lundberg 2017
@@ -5797,13 +5793,15 @@ class EpisodeStats():
         #muut_tulot=q['muut tulot']
 
         # kulutuksen verotus
-        tC=0.24*max(0,q['tyotulosumma']-taxes[3])
+        tyotulosumma=q[self.labels['tyotulosumma']]
+        ta_maksut=q[self.labels['ta_maksut']]
+        tC=0.24*max(0,tyotulosumma-taxes[3])
         # (työssäolevien verot + ta-maksut + kulutusvero)/(työtulosumma + ta-maksut)
-        kiila=(taxes[3]+q['ta_maksut']+tC)/(q['tyotulosumma']+q['ta_maksut'])
+        kiila=(taxes[3]+ta_maksut+tC)/(tyotulosumma+ta_maksut)
         qq={}
-        qq['tI'] = taxes[3]/q['tyotulosumma']
-        qq['tC'] = tC/q['tyotulosumma']
-        qq['tP'] = q['ta_maksut']/q['tyotulosumma']
+        qq['tI'] = taxes[3]/tyotulosumma
+        qq['tC'] = tC/tyotulosumma
+        qq['tP'] = ta_maksut/tyotulosumma
 
         if debug:
             print('qq',qq,'kiila',kiila)
@@ -5821,16 +5819,16 @@ class EpisodeStats():
 
         q=self.comp_budget()
         q2=self.comp_participants(scale=True)
-        htv=q2['palkansaajia']
-        muut_tulot=q['muut tulot']
         # kulutuksen verotus
-        tC=0.2*max(0,q['tyotulosumma']-taxes[3])
+        tyotulosumma=q[self.labels['tyotulosumma']]
+        ta_maksut=q[self.labels['ta_maksut']]
+        tC=0.2*max(0,tyotulosumma-taxes[3])
         # (työssäolevien verot + ta-maksut + kulutusvero)/(työtulosumma + ta-maksut)
-        kiila=(taxes[0]+q['ta_maksut']+tC)/(q['tyotulosumma']+q['verotettava etuusmeno']+q['ta_maksut'])
+        kiila=(taxes[0]+ta_maksut+tC)/(tyotulosumma+q[self.labels['verotettava etuusmeno']]+ta_maksut)
         qq={}
-        qq['tI'] = taxes[0]/q['tyotulosumma']
-        qq['tC'] = tC/q['tyotulosumma']
-        qq['tP'] = q['ta_maksut']/q['tyotulosumma']
+        qq['tI'] = taxes[0]/tyotulosumma
+        qq['tC'] = tC/tyotulosumma
+        qq['tP'] = ta_maksut/tyotulosumma
 
         return kiila,qq
 
@@ -5950,9 +5948,10 @@ class EpisodeStats():
 
         averaged determines whether the value is averaged over time or not
         '''
-        u = np.zeros((self.n_time,self.n_pop))
-        u[self.n_time-1,:] = self.poprewstate[self.n_time-1,:]
-        for t in range(self.n_time-2,-1,-1):
+        n_time = self.poprewstate.shape[0] # ladatun tiedoston pituus voi erota mallin n_time:sta
+        u = np.zeros((n_time,self.n_pop))
+        u[n_time-1,:] = self.poprewstate[n_time-1,:]
+        for t in range(n_time-2,-1,-1):
             u[t,:] = self.poprewstate[t,:]+self.gamma*u[t+1,:]
 
         return u
@@ -5981,24 +5980,14 @@ class EpisodeStats():
         
     def comp_realoptimrew(self,discountfactor=None):
         '''
-        Computes discounted actual reward at each time point
+        Computes discounted actual reward from the start of the episode (rivi 0 ei ole tallennettu, joten alku on rivi 1)
         '''
         if discountfactor is None:
             discountfactor=self.gamma
 
-        realrew = np.zeros((self.n_time,1))
-        for k in range(self.n_pop):
-            prew = np.zeros((self.n_time,1))
-            prew[-1] = self.poprewstate[-1,k]
-            for t in range(self.n_time-2,0,-1):
-                prew[t] = discountfactor*prew[t+1]+self.poprewstate[t,k]
+        discount = discountfactor**np.arange(self.poprewstate.shape[0]-1)
 
-            realrew+=prew
-
-        realrew/=self.n_pop
-        realrew = np.mean(realrew[1:])
-
-        return realrew
+        return np.mean(np.sum(self.poprewstate[1:,:]*discount[:,None],axis=0))
 
     def comp_cumurewstate(self):
         return np.cumsum(np.mean(self.poprewstate[:,:],axis=1))
@@ -6033,7 +6022,7 @@ class EpisodeStats():
         for k in range(1,x1):
             elakkeelle = np.sum(self.siirtyneet_det[k,:,3]+self.siirtyneet_det[k,:,2])
             rate1[k] = elakkeelle / (np.sum(self.pysyneet[k,states])+elakkeelle)
-            rate2[k] = self.siirtyneet[k,15] / (np.sum(self.pysyneet[k,states])+elakkeelle)
+            rate2[k] = np.sum(self.siirtyneet_det[k,states,15]) / (np.sum(self.pysyneet[k,states])+elakkeelle)
 
         prop_left = 1.0                                        
         ex = 0.0

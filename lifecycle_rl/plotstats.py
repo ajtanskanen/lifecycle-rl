@@ -672,14 +672,18 @@ class PlotStats():
 
         discounted_reward,undiscounted_reward = self.episodestats.get_reward(recomp=False)
         
-        print('Real discounted reward {}'.format(discounted_reward))
-        print('Initial discounted reward {}'.format(self.episodestats.get_initial_reward()))
+        print('Real discounted reward from start {}'.format(discounted_reward))
 
         print_html('<h2>Työssä</h2>')
         self.plot_emp(figname = figname,palette_EK = palette_EK)
         if self.version in self.complex_models:
             self.plot_gender_emp(figname = figname)
             self.plot_group_emp()
+            self.plot_singles(figname = figname)
+            if self.episodestats.save_pop:
+                self.plot_singles_gender(figname = figname)
+                self.plot_singles_group(figname = figname)
+                self.plot_parents(figname = figname)
 
             print_html('<h2>Työvoima</h2>')
             self.plot_emp_vs_workforce()
@@ -710,6 +714,20 @@ class PlotStats():
             self.plot_kassanjasen()
             self.plot_pinkslip()
 
+        if self.episodestats.save_pop:
+            print('Keskikestot käytettyjen ansiosidonnaisten päivärahojen mukaan')
+            keskikesto = self.episodestats.comp_unemp_durations()
+            df = pd.DataFrame.from_dict(keskikesto,orient = 'index',columns = ['0-6 m','6-12 m','12-18 m','18-24 m','yli 24 m'])
+            print(tabulate(df, headers = 'keys', tablefmt = 'psql', floatfmt = ",.2f"))
+
+            print('Keskikestot viimeisimmän työttömyysjakson mukaan')
+            keskikesto = self.episodestats.comp_unemp_durations_v2()
+            df = pd.DataFrame.from_dict(keskikesto,orient = 'index',columns = ['0-6 m','6-12 m','12-18 m','18-24 m','yli 24 m'])
+            print(tabulate(df, headers = 'keys', tablefmt = 'psql', floatfmt = ",.2f"))
+            unemp_basis_distrib = self.episodestats.comp_unempbasis_distribs(ansiosid=True,putki=True)
+            self.plot_unempbasis_distrib(unemp_basis_distrib,figname = None) # ax = ax[1],
+
+
         if self.version in self.complex_models:
             print_html('<h2>Ryhmät</h2>')
             self.plot_outsider()        
@@ -736,19 +754,6 @@ class PlotStats():
             self.plot_tulot()
             
         self.plot_sal()
-
-        if self.episodestats.save_pop:
-            print('Keskikestot käytettyjen ansiosidonnaisten päivärahojen mukaan')
-            keskikesto = self.episodestats.comp_unemp_durations()
-            df = pd.DataFrame.from_dict(keskikesto,orient = 'index',columns = ['0-6 m','6-12 m','12-18 m','18-24 m','yli 24 m'])
-            print(tabulate(df, headers = 'keys', tablefmt = 'psql', floatfmt = ",.2f"))
-
-            print('Keskikestot viimeisimmän työttömyysjakson mukaan')
-            keskikesto = self.episodestats.comp_unemp_durations_v2()
-            df = pd.DataFrame.from_dict(keskikesto,orient = 'index',columns = ['0-6 m','6-12 m','12-18 m','18-24 m','yli 24 m'])
-            print(tabulate(df, headers = 'keys', tablefmt = 'psql', floatfmt = ",.2f"))
-            unemp_basis_distrib = self.episodestats.comp_unempbasis_distribs(ansiosid=True,putki=True)
-            self.plot_unempbasis_distrib(unemp_basis_distrib,figname = None) # ax = ax[1],
 
         if self.episodestats.save_pop:
             #self.plot_distrib(label = 'Jakauma ansiosidonnainen+tmtuki+putki, no max age',ansiosid = True,tmtuki = True,putki = True,outsider = False)
@@ -791,7 +796,8 @@ class PlotStats():
             print_html('<h2>Siirtymät</h2>')
             self.plot_alive()
             self.plot_moved()
-            if self.episodestats.save_pop:
+            # ilman include_emtr:ää simulaatiossa emtr on pelkkää nollaa ja NaN:ia
+            if self.episodestats.save_pop and np.any(np.nan_to_num(self.episodestats.infostats_pop_emtr)):
                 if figname is not None:
                     self.plot_emtr(figname = figname+'_emtr')
                 else:
@@ -2583,6 +2589,192 @@ class PlotStats():
         if self.episodestats.save_pop:
             print(self.episodestats.comp_family_matrix())
 
+    def plot_singles(self,figname = None,ax = None):
+        '''
+        Sinkkujen ja parien työllisyysaste iän mukaan
+        '''
+        if ax is None:
+            fig,ax = plt.subplots()
+            show = True
+        else:
+            show = False
+
+        x = np.linspace(self.min_age,self.max_age,self.n_time)
+        # infostats_puoliso sisältää elossa olevat parisuhteessa tiloittain, loput elossa olevista ovat sinkkuja
+        parit = self.episodestats.infostats_puoliso
+        sinkut = self.episodestats.empstate-parit
+        parit_alive = np.sum(parit,axis = 1,keepdims = True)
+        sinkut_alive = self.episodestats.alive-parit_alive
+        with np.errstate(divide = 'ignore',invalid = 'ignore'):
+            tyollisyysaste_parit,_,_,_ = self.episodestats.comp_empratios(parit,parit_alive,unempratio = False)
+            tyollisyysaste_sinkut,_,_,_ = self.episodestats.comp_empratios(sinkut,sinkut_alive,unempratio = False)
+
+        if self.language== 'Finnish':
+            label_sinkut,label_parit = 'sinkut','parit'
+        else:
+            label_sinkut,label_parit = 'singles','couples'
+
+        havainto = self.empstats.emp_stats_family(g = 0)
+        line, = ax.plot(x,tyollisyysaste_sinkut,label = label_sinkut)
+        self.plot_family_stat(ax,havainto['sinkut'],label_sinkut,line.get_color())
+        line, = ax.plot(x,tyollisyysaste_parit,label = label_parit)
+        self.plot_family_stat(ax,havainto['parit'],label_parit,line.get_color())
+        ax.set_xlabel(self.labels['age'])
+        ax.set_ylabel(self.labels['tyollisyysaste %'])
+        ax.legend()
+        if figname is not None:
+            plt.savefig(figname+'tyollisyysaste_sinkut.'+self.figformat, format = self.figformat)
+
+        if show:
+            plt.show()
+
+    def plot_singles_gender(self,figname = None,ax = None):
+        '''
+        Sinkkujen ja parien työllisyysaste iän mukaan sukupuolittain. Vaatii save_pop-datan,
+        koska infostats_puoliso ei erottele sukupuolia.
+        '''
+        if ax is None:
+            fig,ax = plt.subplots()
+            show = True
+        else:
+            show = False
+
+        x = np.linspace(self.min_age,self.max_age,self.n_time)
+        if self.language== 'Finnish':
+            label_sinkut,label_parit = 'sinkut','parit'
+        else:
+            label_sinkut,label_parit = 'singles','couples'
+
+        for gender,leg,color,g_stat in ((0,self.labels['Miehet'],'darkgray',2),(1,self.labels['Naiset'],'black',1)):
+            # miehet parillisilla ja naiset parittomilla pop-indekseillä
+            tyollisyysaste_sinkut,tyollisyysaste_parit = self.comp_singles_empratios(slice(gender,None,2))
+            havainto = self.empstats.emp_stats_family(g = g_stat)
+            self.plot_family_stat(ax,havainto['sinkut'],'{} {}'.format(leg,label_sinkut),color,ls = '-.')
+            self.plot_family_stat(ax,havainto['parit'],'{} {}'.format(leg,label_parit),color)
+
+            ax.plot(x,tyollisyysaste_sinkut,color = color,ls = '--',label = '{} {}'.format(leg,label_sinkut))
+            ax.plot(x,tyollisyysaste_parit,color = color,label = '{} {}'.format(leg,label_parit))
+
+        ax.set_xlabel(self.labels['age'])
+        ax.set_ylabel(self.labels['tyollisyysaste %'])
+        ax.legend(bbox_to_anchor = (1.05, 1), loc = 2, borderaxespad = 0.)
+        if figname is not None:
+            plt.savefig(figname+'tyollisyysaste_sinkut_spk.'+self.figformat, format = self.figformat, bbox_inches = 'tight')
+
+        if show:
+            plt.show()
+
+    def plot_singles_group(self,figname = None):
+        '''
+        Sinkkujen ja parien työllisyysaste iän mukaan ryhmittäin. Vaatii save_pop-datan,
+        koska infostats_puoliso ei erottele ryhmiä.
+        '''
+        fig,axes = plt.subplots(2,3,sharex = True,sharey = True,figsize = (12,7))
+        x = np.linspace(self.min_age,self.max_age,self.n_time)
+        if self.language== 'Finnish':
+            label_sinkut,label_parit = 'sinkut','parit'
+        else:
+            label_sinkut,label_parit = 'singles','couples'
+
+        ryhmat = self.episodestats.infostats_group[:,0]
+        for group,ax in enumerate(axes.ravel()):
+            tyollisyysaste_sinkut,tyollisyysaste_parit = self.comp_singles_empratios(ryhmat==group)
+            leg = self.labels['Miehet'] if group<3 else self.labels['Naiset']
+            havainto = self.empstats.emp_stats_family(g = 2 if group<3 else 1) # tilasto vain sukupuolittain
+            line, = ax.plot(x,tyollisyysaste_sinkut,label = label_sinkut)
+            self.plot_family_stat(ax,havainto['sinkut'],label_sinkut,line.get_color())
+            line, = ax.plot(x,tyollisyysaste_parit,label = label_parit)
+            self.plot_family_stat(ax,havainto['parit'],label_parit,line.get_color())
+            ax.set_title('{} group {}'.format(leg,group))
+
+        for ax in axes[1,:]:
+            ax.set_xlabel(self.labels['age'])
+        for ax in axes[:,0]:
+            ax.set_ylabel(self.labels['tyollisyysaste %'])
+        axes[0,0].legend()
+        if figname is not None:
+            plt.savefig(figname+'tyollisyysaste_sinkut_ryhmat.'+self.figformat, format = self.figformat)
+
+        plt.show()
+
+    def plot_family_stat(self,ax,osuus,label,color,ls = ':'):
+        '''
+        Tilastokeskuksen 18-64-vuotiaiden työllisyysaste (emp_stats_family) vaakaviivana: ikäkohtaista tilastoa ei ole
+        '''
+        ax.plot([18,64],[100*osuus,100*osuus],ls = ls,color = color,label = '{} {}, {:.0f} %'.format(self.labels['havainto'],label,100*osuus))
+
+    def comp_singles_empratios(self,henkilot):
+        '''
+        Sinkkujen ja parien työllisyysaste iän mukaan pop-datan henkilöille (indeksi tai maski)
+        '''
+        emp = self.episodestats.popempstate[:,henkilot]
+        pari = self.episodestats.infostats_pop_puoliso[:,henkilot]>0
+
+        return self.comp_mask_empratios(emp,~pari),self.comp_mask_empratios(emp,pari)
+
+    def comp_mask_empratios(self,emp,mask):
+        '''
+        Työllisyysaste iän mukaan niille pop-datan henkilöille, joille mask (aika,henkilö) on tosi. Kuolleet jäävät pois.
+        '''
+        states = np.arange(self.episodestats.empstate.shape[1])[:,None,None]
+        on_tilassa = np.moveaxis(emp[None,:,:]==states,0,-1) # (aika,henkilö,tila)
+        lkm = np.sum(on_tilassa & mask[:,:,None],axis = 1)
+        alive = np.sum(np.delete(lkm,15,axis = 1),axis = 1,keepdims = True)
+        with np.errstate(divide = 'ignore',invalid = 'ignore'):
+            tyollisyysaste,_,_,_ = self.episodestats.comp_empratios(lkm,alive,unempratio = False)
+
+        return tyollisyysaste
+
+    def comp_parent_masks(self):
+        '''
+        Lapsiperheiden vanhemmat (vähintään yksi alle 18v lapsi) miehille ja naisille. Pariskunnan lapset ovat
+        yhteisiä; yksin asuvien lapset ovat naisen kotitaloudessa, ellei nainen ole kuollut (kuten add_v12:ssa).
+        Palauttaa maskit (aika,henkilö): yksinhuoltajat m,n ja parisuhteessa olevat vanhemmat.
+        '''
+        emp = self.episodestats.popempstate
+        m_alive,n_alive = emp[:,0::2]!=15,emp[:,1::2]!=15
+        lapsia = self.episodestats.infostats_pop_children_under18[:,0::2]>0
+        pari = (self.episodestats.infostats_pop_puoliso[:,0::2]>0) & m_alive & n_alive
+
+        return lapsia & m_alive & ~n_alive & ~pari,lapsia & n_alive & ~pari,lapsia & pari
+
+    def plot_parents(self,figname = None):
+        '''
+        Lapsiperheiden vanhempien työllisyysaste iän mukaan: yksinhuoltajat ja parisuhteessa olevat,
+        kaikki ja sukupuolittain. Vaatii save_pop-datan.
+        '''
+        fig,axes = plt.subplots(1,2,sharey = True,figsize = (11,4.5))
+        x = np.linspace(self.min_age,self.max_age,self.n_time)
+        if self.language== 'Finnish':
+            label_yh,label_pari = 'yksinhuoltajat','parisuhteessa'
+        else:
+            label_yh,label_pari = 'lone parents','partnered'
+
+        emp_m,emp_n = self.episodestats.popempstate[:,0::2],self.episodestats.popempstate[:,1::2]
+        yh_m,yh_n,pari = self.comp_parent_masks()
+        emp_kaikki = np.concatenate((emp_m,emp_n),axis = 1)
+        havainto,havainto_m,havainto_n = [self.empstats.emp_stats_family(g = g) for g in (0,2,1)]
+        line, = axes[0].plot(x,self.comp_mask_empratios(emp_kaikki,np.concatenate((yh_m,yh_n),axis = 1)),label = label_yh)
+        self.plot_family_stat(axes[0],havainto['yksinhuoltajat'],label_yh,line.get_color())
+        line, = axes[0].plot(x,self.comp_mask_empratios(emp_kaikki,np.concatenate((pari,pari),axis = 1)),label = label_pari)
+        self.plot_family_stat(axes[0],havainto['parit_lapsia'],label_pari,line.get_color())
+        # miesyksinhuoltajia on vain, jos nainen on kuollut, joten heitä ei piirretä erikseen
+        axes[1].plot(x,self.comp_mask_empratios(emp_n,yh_n),color = 'black',ls = '--',label = '{} {}'.format(self.labels['Naiset'],label_yh))
+        axes[1].plot(x,self.comp_mask_empratios(emp_n,pari),color = 'black',label = '{} {}'.format(self.labels['Naiset'],label_pari))
+        axes[1].plot(x,self.comp_mask_empratios(emp_m,pari),color = 'darkgray',label = '{} {}'.format(self.labels['Miehet'],label_pari))
+        self.plot_family_stat(axes[1],havainto_n['yksinhuoltajat'],'{} {}'.format(self.labels['Naiset'],label_yh),'black',ls = '-.')
+        self.plot_family_stat(axes[1],havainto_n['parit_lapsia'],'{} {}'.format(self.labels['Naiset'],label_pari),'black')
+        self.plot_family_stat(axes[1],havainto_m['parit_lapsia'],'{} {}'.format(self.labels['Miehet'],label_pari),'darkgray')
+        for ax in axes:
+            ax.set_xlabel(self.labels['age'])
+            ax.set_xlim(self.min_age,65)
+            ax.legend(fontsize = 'x-small')
+        axes[0].set_ylabel(self.labels['tyollisyysaste %'])
+        if figname is not None:
+            plt.savefig(figname+'tyollisyysaste_lapsiperheet.'+self.figformat, format = self.figformat)
+
+        plt.show()
+
     def plot_unemp_all(self,unempratio = True,figname = None,grayscale = False,tyovoimatutkimus = False):
         '''
         Plottaa työttömyysaste (unempratio = True) tai työttömien osuus väestöstö (False)
@@ -3132,7 +3324,7 @@ class PlotStats():
                     ax.stackplot(x,ura_unemp,labels = (self.labels['tyött']), colors = pal)
             else:
                 if self.version in self.complex_models:
-                    ax.stackplot(x,ura_emp,ura_osatyo,ura_vetyo,ura_veosatyo,ura_unemp,ura_tyomarkkinatuki,ura_pipe,ura_svpaiva,ura_dad,ura_mother,ura_ret,ura_disab,ura_kht,ura_student,ura_outsider,
+                    ax.stackplot(x,ura_emp,ura_osatyo,ura_vetyo,ura_veosatyo,ura_unemp,ura_tyomarkkinatuki,ura_pipe,ura_svpaiva,ura_mother,ura_dad,ura_ret,ura_disab,ura_kht,ura_student,ura_outsider,
                         labels = (self.labels['työssä'],self.labels['osatyö'],self.labels['ve+työ'],self.labels['ve+osatyö'],
                                   self.labels['työtön'],self.labels['tm-tuki'],self.labels['työttömyysputki'],self.labels['svpaivaraha'],
                                   self.labels['äitiysvapaa'],self.labels['isyysvapaa'],
