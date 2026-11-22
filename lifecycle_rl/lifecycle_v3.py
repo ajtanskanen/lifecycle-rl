@@ -760,7 +760,7 @@ class Lifecycle():
                batch=1,cont=False,start_from=None,callback_minsteps=None,
                verbose=1,max_grad_norm=None,learning_rate=0.25,log_interval=10,
                learning_schedule='linear',vf=None,arch=None,gae_lambda=None,
-               startage=None,processes=None,entcoef=None,nstep=None,normalize_advantage=None,head_mask=False,n_cpu=None):
+               startage=None,processes=None,entcoef=None,nstep=None,normalize_advantage=None,head_mask=False,n_cpu=None,device=None):
    
         '''
         run_results
@@ -788,14 +788,14 @@ class Lifecycle():
                                   cont=cont,start_from=start_from,twostage=twostage,
                                   max_grad_norm=max_grad_norm,learning_rate=learning_rate,log_interval=log_interval,
                                   learning_schedule=learning_schedule,vf=vf,arch=arch,gae_lambda=gae_lambda,processes=processes,
-                                  entcoef=entcoef,nstep=nstep,normalize_advantage=normalize_advantage,head_mask=head_mask,n_cpu=n_cpu)
+                                  entcoef=entcoef,nstep=nstep,normalize_advantage=normalize_advantage,head_mask=head_mask,n_cpu=n_cpu,device=device)
             else:
                 self.train_protocol(rlmodel=rlmodel,steps=steps,verbose=verbose,
                                  debug=debug,batch=batch,cont=cont,
                                  save=save,twostage=twostage,
                                  max_grad_norm=max_grad_norm,learning_rate=learning_rate,log_interval=log_interval,
                                  learning_schedule=learning_schedule,vf=vf,arch=arch,gae_lambda=gae_lambda,processes=processes,
-                                 entcoef=entcoef,nstep=nstep,normalize_advantage=normalize_advantage,head_mask=head_mask,n_cpu=n_cpu)
+                                 entcoef=entcoef,nstep=nstep,normalize_advantage=normalize_advantage,head_mask=head_mask,n_cpu=n_cpu,device=device)
         if predict:
             #print('predict...')
             self.predict_protocol(pop=pop,rlmodel=rlmodel,load=save,startage=startage,
@@ -805,7 +805,7 @@ class Lifecycle():
                debug=False,batch=1,cont=False,twostage=False,log_interval=10,
                start_from=None,save='best3',verbose=1,max_grad_norm=None,
                learning_rate=0.25,learning_schedule='linear',vf=None,arch=None,gae_lambda=None,processes=None,
-               entcoef=None,nstep=None,normalize_advantage=None,head_mask=False,n_cpu=None):
+               entcoef=None,nstep=None,normalize_advantage=None,head_mask=False,n_cpu=None,device=None):
         '''
         run_protocol
 
@@ -814,6 +814,9 @@ class Lifecycle():
         2. train with a long batch, save the best model during the training
         '''
         
+        # device välitetään vain asetettuna: muiden kirjastojen runnerit eivät tunne sitä
+        device_kwargs={} if device is None else {'device':device}
+
         if twostage:
             tmpname='tmp/simut_100'
         else:
@@ -823,11 +826,11 @@ class Lifecycle():
             self.runner.train(steps=steps,cont=cont,rlmodel=rlmodel,save=tmpname,batch=batch,debug=debug,
                         start_from=start_from,use_callback=False,use_vecmonitor=False,
                         log_interval=log_interval,verbose=1,vf=vf,arch=arch,gae_lambda=gae_lambda,
-                        max_grad_norm=max_grad_norm,learning_rate=learning_rate,learning_schedule=learning_schedule,processes=processes,entcoef=entcoef,nstep=nstep,normalize_advantage=normalize_advantage,head_mask=head_mask,n_cpu=n_cpu)
+                        max_grad_norm=max_grad_norm,learning_rate=learning_rate,learning_schedule=learning_schedule,processes=processes,entcoef=entcoef,nstep=nstep,normalize_advantage=normalize_advantage,head_mask=head_mask,n_cpu=n_cpu,**device_kwargs)
         else:
             self.runner.train(steps=steps,cont=False,rlmodel=rlmodel,save=tmpname,batch=batch,debug=debug,vf=vf,arch=arch,
                         use_callback=False,use_vecmonitor=False,log_interval=log_interval,verbose=1,gae_lambda=gae_lambda,
-                        max_grad_norm=max_grad_norm,learning_rate=learning_rate,learning_schedule=learning_schedule,processes=processes,entcoef=entcoef,nstep=nstep,normalize_advantage=normalize_advantage,head_mask=head_mask,n_cpu=n_cpu)
+                        max_grad_norm=max_grad_norm,learning_rate=learning_rate,learning_schedule=learning_schedule,processes=processes,entcoef=entcoef,nstep=nstep,normalize_advantage=normalize_advantage,head_mask=head_mask,n_cpu=n_cpu,**device_kwargs)
 
     def predict_protocol(self,pop: float=1_00,rlmodel: str='acktr',results: str='results/simut_res',arch=None,
                          load: str='saved/malli',debug: bool=False,deterministic: bool=False,startage: float=None,processes: int=None,nstep: int=None):

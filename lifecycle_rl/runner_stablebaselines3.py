@@ -254,11 +254,12 @@ class runner_stablebaselines3():
                 start_from=None,max_n_cpu=1000,use_vecmonitor=False,
                 bestname='tmp/best2',use_callback=False,log_interval=100,verbose=1,plotdebug=False,
                 learning_schedule='constant',vf=None,arch=None,gae_lambda=None,processes=None,entcoef=None,
-                nstep=None,normalize_advantage=None,head_mask=False,n_cpu=None): # linear -> constant
+                nstep=None,normalize_advantage=None,head_mask=False,n_cpu=None,device='cpu'): # linear -> constant
         '''
         Opetusrutiini
 
         n_cpu: rinnakkaisten ympäristöjen määrä. None: oletus 4, enintään processes
+        device: torch-laite opetukseen, esim. 'cpu' tai 'mps'
         '''
         self.best_mean_reward, self.n_steps = -np.inf, 0
 
@@ -309,7 +310,8 @@ class runner_stablebaselines3():
 
         model=self.setup_rlmodel(self.rlmodel,start_from,env,batch,policy_kwargs,learning_rate,
                                 cont,max_grad_norm=max_grad_norm,verbose=verbose,n_cpu=n_cpu,
-                                learning_schedule=learning_schedule,vf=vf,gae_lambda=gae_lambda,entcoef=entcoef,nstep=nstep,normalize_advantage=normalize_advantage,head_mask=head_mask)
+                                learning_schedule=learning_schedule,vf=vf,gae_lambda=gae_lambda,entcoef=entcoef,nstep=nstep,normalize_advantage=normalize_advantage,head_mask=head_mask,
+                                device=device)
         print('training..')
 
         if use_callback: # tässä ongelma, vecmonitor toimii => kuitenkin monta callbackia
