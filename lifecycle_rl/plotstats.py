@@ -738,6 +738,8 @@ class PlotStats():
 
             print_html('<h2>Lapset ja puolisot</h2>')
             self.plot_spouse()
+            if self.episodestats.save_pop:
+                self.plot_spouse_group(figname = figname)
             self.plot_children()
             self.plot_family()
             self.plot_parents_in_work()
@@ -2588,6 +2590,43 @@ class PlotStats():
 
         if self.episodestats.save_pop:
             print(self.episodestats.comp_family_matrix())
+
+    def plot_spouse_group(self,figname = None,min_age = 25,max_age = 64):
+        '''
+        Parisuhteessa (avo- tai avioliitossa) olevien osuus iän mukaan sosioekonomisissa ryhmissä.
+        Vaatii save_pop-datan, koska infostats_puoliso ei erottele ryhmiä. Kuolleet jäävät pois.
+        '''
+        fig,ax = plt.subplots(figsize = (9,5))
+        x = np.linspace(self.min_age,self.max_age,self.n_time)
+        alive = self.episodestats.popempstate!=15
+        pari = (self.episodestats.infostats_pop_puoliso>0) & alive
+        ryhmat = self.episodestats.infostats_group[:,0]
+        ikavali = (x>=min_age) & (x<max_age+1)
+        colors = ('tab:blue','tab:orange','tab:green')
+        if self.language== 'Finnish':
+            ylabel,otsikko = 'Parisuhteessa [%]','Parisuhteessa {}-{}-vuotiaista'.format(min_age,max_age)
+        else:
+            ylabel,otsikko = 'Partnered [%]','Partnered, ages {}-{}'.format(min_age,max_age)
+
+        print(otsikko)
+        for group in range(self.n_groups):
+            henkilot = ryhmat==group
+            elossa = np.sum(alive[:,henkilot],axis = 1)
+            with np.errstate(divide = 'ignore',invalid = 'ignore'):
+                osuus = 100*np.sum(pari[:,henkilot],axis = 1)/elossa
+            leg = '{} group {}'.format(self.labels['Miehet'] if group<3 else self.labels['Naiset'],group)
+            ax.plot(x,osuus,color = colors[group%3],ls = '-' if group<3 else '--',label = leg)
+            ka = 100*np.sum(pari[ikavali][:,henkilot])/max(1,np.sum(alive[ikavali][:,henkilot]))
+            print('  {}: {:.1f} % (henkilöitä {})'.format(leg,ka,int(np.sum(henkilot))))
+
+        ax.set_xlabel(self.labels['age'])
+        ax.set_ylabel(ylabel)
+        ax.set_ylim(0,100)
+        ax.legend(bbox_to_anchor = (1.05, 1), loc = 2, borderaxespad = 0.)
+        if figname is not None:
+            plt.savefig(figname+'spouses_ryhmat.'+self.figformat, format = self.figformat, bbox_inches = 'tight')
+
+        plt.show()
 
     def plot_singles(self,figname = None,ax = None):
         '''
