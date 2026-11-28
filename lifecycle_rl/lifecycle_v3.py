@@ -266,7 +266,7 @@ class Lifecycle():
 
         # apumuuttujia
         self.gamma = 0.92 ** 0.25 # timestep täällä tai muuten RL-algoritmi ei saa sitä
-        self.karenssi_kesto = 0.25
+        self.karenssi_kesto = None # None: ympäristön oletus (45 pv)
         self.include_investment = False
         self.include_wealth = False
         self.plotdebug=False

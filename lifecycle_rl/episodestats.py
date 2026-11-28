@@ -112,6 +112,13 @@ class EpisodeStats():
         else:
             print('Unknown version ',self.version)
 
+        # sarake 16: v7-v11 työssä oleva opiskelija (tilastoissa johdettu), v12 äitiysvapaa ilman työsuhdetta (ympäristön tila)
+        self.working_student_state = 16 if self.version in {7,8,9,10,11} else None
+        self.motherleave_nonwork_state = 16 if self.version==12 else None
+        self.student_states = [12,16] if self.working_student_state is not None else [12]
+        self.motherleave_states = [5,16] if self.motherleave_nonwork_state is not None else [5] # kaikki äitiysvapaalla olevat
+        self.palkka_states = {1,10,16} if self.working_student_state is not None else {1,10} # palkkatyössä (ei ve+työ)
+
         self.reset(timestep,n_time,n_emps,n_pop,env,minimal,min_age,max_age,min_retirementage,year,params=params) #,lang=lang)
 
     def sum_q_to_a(self,myarray,axis=0):
@@ -299,7 +306,9 @@ class EpisodeStats():
             self.stat_pop_diswage5y = np.zeros((self.n_pop,1),dtype=float)
             self.infostats_npv0 = np.zeros((self.n_pop,1),dtype=float)
             self.infostats_lleft = np.zeros((self.n_time,self.n_pop),dtype=float)
-            
+            self.infostats_pop_prefnoise = np.zeros((self.n_time,self.n_pop),dtype=np.float32) # työn mieluisuus (prefnoise), v12
+            self.infostats_pop_aitiyspaivaraha = np.zeros((self.n_time,self.n_pop),dtype=np.float32) # äitiysraha €/kk (ei skaalausta)
+
         self.infostats_pt_act = np.zeros((self.n_time,n_emps,self.n_groups,3),dtype = np.int64)
         self.infostats_puoliso = np.zeros((self.n_time,n_emps),dtype = np.int64)
         self.infostats_yksinhuoltaja = np.zeros((self.n_time,1),dtype = np.int64)
@@ -414,6 +423,7 @@ class EpisodeStats():
                 self.infostats_pop_wage[t,n] = q[person+'palkkatulot']*scale # at annual level
                 self.infostats_pop_emtr[t,n] = q[person+'emtr']
                 self.infostats_pop_tva[t,n] = q[person+'tva']
+                self.infostats_pop_aitiyspaivaraha[t,n] = q[person+'aitiyspaivaraha'] # €/kk
                 self.infostats_pop_potential_wage[t,n] = q[person+'potential_wage']*self.timestep # ei skaalausta kuukausilla, koska on jo vuositasossa *scale
                 if self.stat_pop_diswage5y[n,0]<1.0:
                     self.stat_pop_diswage5y[n,0] += q[person+'dis_wage5y']
@@ -577,6 +587,9 @@ class EpisodeStats():
             self.infostats_pop_puoliso = np.append(self.infostats_pop_puoliso[:,:self.n_pop],cc.infostats_pop_puoliso[:,:cc.n_pop],axis=1)
             if self.version in self.recentmodels:
                 self.infostats_lleft = np.append(self.infostats_lleft[:,:self.n_pop],cc.infostats_lleft[:,:cc.n_pop],axis=1)
+                self.infostats_pop_prefnoise = np.append(self.infostats_pop_prefnoise[:,:self.n_pop],cc.infostats_pop_prefnoise[:,:cc.n_pop],axis=1)
+            if getattr(self,'infostats_pop_aitiyspaivaraha',None) is not None and getattr(cc,'infostats_pop_aitiyspaivaraha',None) is not None:
+                self.infostats_pop_aitiyspaivaraha = np.append(self.infostats_pop_aitiyspaivaraha[:,:self.n_pop],cc.infostats_pop_aitiyspaivaraha[:,:cc.n_pop],axis=1)
 
         self.infostats_poptulot_netto = np.append(self.infostats_poptulot_netto[:,:self.n_pop],cc.infostats_poptulot_netto[:,:cc.n_pop],axis=1)
         self.infostats_sairausvakuutus += cc.infostats_sairausvakuutus
@@ -2257,6 +2270,7 @@ class EpisodeStats():
                     self.infostats_pop_pt_act[t,n] = pt_act
                     self.infostats_pop_puoliso[t,n] = puoliso
                     self.infostats_lleft[t,n] = m_lleft
+                    self.infostats_pop_prefnoise[t,n] = pr
 
                 self.stat_pension[t,newemp] += newpen
                 self.stat_paidpension[t,newemp] += paidpens
@@ -2301,6 +2315,7 @@ class EpisodeStats():
                     self.infostats_pop_pt_act[t,n+1] = s_pt_act
                     self.infostats_pop_puoliso[t,n+1] = puoliso
                     self.infostats_lleft[t,n+1] = s_lleft
+                    self.infostats_pop_prefnoise[t,n+1] = pr2
 
                 self.stat_pension[t,p_tila] += p_newpen
                 self.stat_paidpension[t,p_tila] += p_paidpens
@@ -2770,6 +2785,9 @@ class EpisodeStats():
             _ = f.create_dataset('stat_pop_diswage5y', data=self.stat_pop_diswage5y,  dtype=ftype,compression="gzip", compression_opts=9)
             if self.version in self.recentmodels:
                 _ = f.create_dataset('infostats_lleft', data=self.infostats_lleft,  dtype=ftype,compression="gzip", compression_opts=9)
+                _ = f.create_dataset('infostats_pop_prefnoise', data=self.infostats_pop_prefnoise, dtype=np.float32,compression="gzip", compression_opts=9)
+            if getattr(self,'infostats_pop_aitiyspaivaraha',None) is not None:
+                _ = f.create_dataset('infostats_pop_aitiyspaivaraha', data=self.infostats_pop_aitiyspaivaraha, dtype=np.float32,compression="gzip", compression_opts=9)
             _ = f.create_dataset('infostats_npv0', data=self.infostats_npv0, dtype=ftype,compression="gzip", compression_opts=9)
             _ = f.create_dataset('infostats_pop_puoliso', data=self.infostats_pop_puoliso, dtype=ftype,compression="gzip", compression_opts=9)
             _ = f.create_dataset('infostats_group', data=self.infostats_group, dtype = np.int8,compression="gzip", compression_opts=9)
@@ -3158,6 +3176,14 @@ class EpisodeStats():
             self.infostats_tyotpvraha_group=f['infostats_tyotpvraha_group'][()]
         if 'infostats_lleft' in f.keys():
             self.infostats_lleft = f['infostats_lleft'][()]
+        if 'infostats_pop_prefnoise' in f.keys():
+            self.infostats_pop_prefnoise = f['infostats_pop_prefnoise'][()]
+        else:
+            self.infostats_pop_prefnoise = None # vanha tallennus, ei prefnoisea
+        if 'infostats_pop_aitiyspaivaraha' in f.keys():
+            self.infostats_pop_aitiyspaivaraha = f['infostats_pop_aitiyspaivaraha'][()]
+        else:
+            self.infostats_pop_aitiyspaivaraha = None # vanha tallennus
 
         # tallennettu gini_coef voi olla laskettu vanhalla määritelmällä (henkilöiden neljännesvuositulot),
         # joten se lasketaan tarvittaessa uudelleen comp_gini():llä
@@ -3530,7 +3556,7 @@ class EpisodeStats():
                 g=int(self.infostats_group[k,0])
                 for t in range(min_cage,max_cage):
                     e=int(self.popempstate[t,k])
-                    if e in set([1,10,16]):
+                    if e in self.palkka_states:
                         ps[t,g] += self.infostats_pop_wage[t,k]
                         ps_norw[t,g] += self.infostats_pop_wage[t,k]
                     elif e in set([8,9]):
@@ -3546,7 +3572,7 @@ class EpisodeStats():
             for k in range(self.n_pop):
                 for t in range(min_cage,max_cage):
                     e=int(self.popempstate[t,k])
-                    if e in set([1,10,16]):
+                    if e in self.palkka_states:
                         ps[t,0] += self.infostats_pop_wage[t,k]
                         ps_norw[t,0] += self.infostats_pop_wage[t,k]
                     elif e in set([8,9]):
@@ -3578,7 +3604,7 @@ class EpisodeStats():
             for k in range(self.n_pop):
                 for t in range(min_cage,max_cage):
                     e=int(self.popempstate[t,k])
-                    if e in set([1,8,9,10,16]):
+                    if e in self.palkka_states or e in {8,9}:
                         ps[t,e] += self.infostats_pop_wage[t,k]
                     elif e in set([0,2,3,4,5,6,7,10,11,12,13,14,16]):
                         if include_kela:
@@ -4406,8 +4432,8 @@ class EpisodeStats():
                 q[self.labels['kotihoidontuella']] = np.sum(emp[:,7]*scalex_lkm)
                 q[self.labels['työkyvyttömyyseläke']] = np.sum(emp[:retage,3]*scalex_lkm[:retage])
                 q[self.labels['svpäiväraha']] = osa_aika_kerroin*np.sum(emp[:,14]*scalex_lkm)
-                q[self.labels['vanhempainvapaalla']] = np.sum(emp[:,5]*scalex_lkm)
-                q[self.labels['opiskelijoita']] = np.sum((emp[:,12]+emp[:,16])*scalex_lkm)
+                q[self.labels['vanhempainvapaalla']] = np.sum(np.sum(emp[:,self.motherleave_states],axis=1)*scalex_lkm)
+                q[self.labels['opiskelijoita']] = np.sum(np.sum(emp[:,self.student_states],axis=1)*scalex_lkm)
                 q[self.labels['ovella']] = np.sum(np.sum(self.infostats_ove,axis=1)*scalex)
                 q[self.labels['pareja']] = np.sum(np.sum(self.infostats_puoliso,axis=1)*scalex)/2
         elif self.version in self.recentmodels:
@@ -4458,8 +4484,8 @@ class EpisodeStats():
                 q[self.labels['kotihoidontuella']] = np.sum(emp[:,7]) 
                 q[self.labels['työkyvyttömyyseläke']] = np.sum(emp[:retage,3]) 
                 q[self.labels['svpäiväraha']] = np.sum(emp[:,14]) 
-                q[self.labels['vanhempainvapaalla']] = np.sum(emp[:,5]) 
-                q[self.labels['opiskelijoita']] = np.sum(emp[:,[12,16]]) 
+                q[self.labels['vanhempainvapaalla']] = np.sum(emp[:,self.motherleave_states]) 
+                q[self.labels['opiskelijoita']] = np.sum(emp[:,self.student_states]) 
                 q[self.labels['ovella']] = np.sum(np.sum(self.infostats_ove,axis=1)*scalex) 
                 q[self.labels['pareja']] = np.sum(np.sum(self.infostats_puoliso,axis=1)*scalex)/2            
                 q[self.labels['yksinhuoltajia']] = np.sum(np.sum(self.infostats_yksinhuoltaja,axis=1)*scalex)
@@ -4528,8 +4554,8 @@ class EpisodeStats():
             q[self.labels['kotihoidontuella']] = np.sum(emp[:,7]) 
             q[self.labels['työkyvyttömyyseläke']] = np.sum(emp[:retage,3]) 
             q[self.labels['svpäiväraha']] = np.sum(emp[:,14]) 
-            q[self.labels['vanhempainvapaalla']] = np.sum(emp[:,5]) 
-            q[self.labels['opiskelijoita']] = np.sum(emp[:,[12,16]]) 
+            q[self.labels['vanhempainvapaalla']] = np.sum(emp[:,self.motherleave_states]) 
+            q[self.labels['opiskelijoita']] = np.sum(emp[:,self.student_states]) 
             q[self.labels['ovella']] = None # np.sum(np.sum(self.infostats_ove_g,axis=1)*scalex)  # FIXME
             q[self.labels['pareja']] = None
             q[self.labels['yksinhuoltajia']] = None # np.sum(np.sum(self.infostats_yksinhuoltaja,axis=1)*scalex)
@@ -4589,8 +4615,8 @@ class EpisodeStats():
             q[self.labels['kotihoidontuella']] = np.sum(emp[:,7]) 
             q[self.labels['työkyvyttömyyseläke']] = np.sum(emp[:retage,3]) 
             q[self.labels['svpäiväraha']] = np.sum(emp[:,14]) 
-            q[self.labels['vanhempainvapaalla']] = np.sum(emp[:,5]) 
-            q[self.labels['opiskelijoita']] = np.sum(emp[:,[12,16]]) 
+            q[self.labels['vanhempainvapaalla']] = np.sum(emp[:,self.motherleave_states]) 
+            q[self.labels['opiskelijoita']] = np.sum(emp[:,self.student_states]) 
             q[self.labels['ovella']] = None # np.sum(np.sum(self.infostats_ove_g,axis=1)*scalex)  # FIXME
             q[self.labels['pareja']] = None
             q[self.labels['yksinhuoltajia']] = None # np.sum(np.sum(self.infostats_yksinhuoltaja,axis=1)*scalex)
@@ -5427,7 +5453,7 @@ class EpisodeStats():
         empset_large=set([1,5,6,10])
         unempset=set(unempset)
 
-        full_set = set([0,1,2,3,4,5,6,7,8,9,10,11,12,13,14])
+        full_set = set([0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,16])
         not_unempset_large = full_set - unempset_large
         not_unempset = full_set - unempset
 
@@ -5534,7 +5560,7 @@ class EpisodeStats():
                 veosatyo=self.gempstate[:,8,:]
                 osatyo=self.gempstate[:,10,:]
                 outsider=self.gempstate[:,11,:]
-                student=self.gempstate[:,12,:]+self.gempstate[:,16,:]
+                student=np.sum(self.gempstate[:,self.student_states,:],axis=1)
                 tyomarkkinatuki=self.gempstate[:,13,:]
                 sv=self.gempstate[:,14,:]
             else:
@@ -5550,7 +5576,7 @@ class EpisodeStats():
                 veosatyo=emp[:,8,:]
                 osatyo=emp[:,10,:]
                 outsider=emp[:,11,:]
-                student=emp[:,12,:]+emp[:,16,:]
+                student=np.sum(emp[:,self.student_states,:],axis=1)
                 tyomarkkinatuki=emp[:,13,:]
                 sv=emp[:,14,:]
             if ratio:
@@ -5684,7 +5710,7 @@ class EpisodeStats():
         veosatyo=emp[:,8]
         osatyo=emp[:,10]
         outsider=emp[:,11]
-        student=emp[:,12]+emp[:,16]
+        student=np.sum(emp[:,self.student_states],axis=1)
         tyomarkkinatuki=emp[:,13]
         sv=emp[:,14]
         tyolliset=(employed+osatyo+veosatyo+vetyo+dad+mother+sv)/alive[:,0]
@@ -6015,7 +6041,7 @@ class EpisodeStats():
         return emp_by_children,htv_by_children
 
     def comp_ESI(self,age=25):
-        states = [0,1,4,5,6,7,10,11,12,13,14]
+        states = [0,1,4,5,6,7,10,11,12,13,14]+([16] if self.motherleave_nonwork_state is not None else [])
         rate1 = np.zeros(self.n_time)
         rate2 = np.zeros(self.n_time)
         x1 = self.map_age(74)

@@ -19,6 +19,7 @@ from .utils_v3 import make_env
 import torch as th
 import warnings
 import os
+import time
 
 #from tqdm import tqdm_notebook as tqdm
 from tqdm import tqdm as tqdm
@@ -254,7 +255,7 @@ class runner_stablebaselines3():
                 start_from=None,max_n_cpu=1000,use_vecmonitor=False,
                 bestname='tmp/best2',use_callback=False,log_interval=100,verbose=1,plotdebug=False,
                 learning_schedule='constant',vf=None,arch=None,gae_lambda=None,processes=None,entcoef=None,
-                nstep=None,normalize_advantage=None,head_mask=False,n_cpu=None,device='cpu'): # linear -> constant
+                nstep=None,normalize_advantage=None,head_mask=False,n_cpu=None,device='cpu',torch_threads=1): # linear -> constant
         '''
         Opetusrutiini
 
@@ -314,6 +315,11 @@ class runner_stablebaselines3():
                                 device=device)
         print('training..')
 
+        # Pääprosessin torch-säikeet kilpailevat SubprocVecEnv-työprosessien kanssa samoista ytimistä.
+        # Pienellä MLP:llä yksi säie on nopein (mitattu 1114 -> 1645 fps, 10 työprosessia).
+        prev_threads = th.get_num_threads()
+        th.set_num_threads(torch_threads)
+
         if use_callback: # tässä ongelma, vecmonitor toimii => kuitenkin monta callbackia
             model.learn(total_timesteps=steps, callback=self.callback,log_interval=log_interval)
         else:
@@ -322,6 +328,7 @@ class runner_stablebaselines3():
         model.save(save)
         print('done')
 
+        th.set_num_threads(prev_threads)
         env.close()
         del model,env
 
@@ -359,11 +366,14 @@ class runner_stablebaselines3():
         num_procs = max(1, int(args['processes']))
         per_process = int(np.ceil(n_pop / num_procs / 2)) * 2
         num_procs = int(np.ceil(n_pop / per_process))  # ei käynnistetä tyhjiä prosesseja
+        args['n_sim_procs'] = num_procs # combine_episodestats yhdistää täsmälleen nämä rank-tiedostot
 
         print('simulating', n_pop, 'agents with', num_procs, 'processes')
 
         with Manager() as manager:
-            info = manager.dict({'pop': 0, 'total': n_pop})
+            # kukin prosessi kirjoittaa vain omaan avaimeensa (rank -> simuloitu määrä),
+            # joten yhteistä laskuria ei kasvateta kilpailevasti
+            info = manager.dict()
 
             proclist = []
             pop_left = n_pop
@@ -377,6 +387,18 @@ class runner_stablebaselines3():
                             args=(rank, args, gkwargs, sim_num, info))
                 p.start()
                 proclist.append(p)
+
+            # edistymispalkki pääprosessissa: summaa kaikkien prosessien laskurit, kunnes kaikki ovat valmiita
+            with tqdm(total=n_pop, desc='Population', leave=True, unit=" p") as pbar:
+                shown = 0
+                while True:
+                    alive = any(p.is_alive() for p in proclist)
+                    done = min(n_pop, sum(info.values()))
+                    pbar.update(done - shown)
+                    shown = done
+                    if not alive:
+                        break
+                    time.sleep(0.5)
 
             for p in proclist:
                 p.join()
@@ -442,8 +464,7 @@ class runner_stablebaselines3():
                             silent=True,parttime_actions=args['parttime_actions'],save_pop=args['save_pop'])
         episodestats.init_variables()
 
-        if rank==0:
-            tqdm_e = tqdm(range(args['pop']), desc='Population', leave=True, unit=" p", total=args['pop'])
+        procinfo[rank] = 0
 
         k=0
         n=0
@@ -463,11 +484,7 @@ class runner_stablebaselines3():
                     episodestats.add(n,act[k],rewards[k],states[k],infos[k]['terminal_observation'],infos[k])
                     # episodestats.add(n,act[k],rewards[k],states[k],newstate[k],infos[k]) # needed?
                     n += n_add
-                    procinfo['pop'] += n_add
-                    if rank==0:
-                        tqdm_e.update(procinfo['pop']-pred)
-                        tqdm_e.set_description("Pop " + str(procinfo['pop']))
-                        pred = procinfo['pop']
+                    procinfo[rank] = n # edistymispalkki pääprosessissa lukee tämän
                     #else:
                     #    print('rank',rank,'n',n,'pop',procinfo['pop'],'pred',pred)
                 else:
@@ -497,7 +514,19 @@ class runner_stablebaselines3():
             save=args['simfile']+'_rank_'
         else:
             save=results+'_rank_'
-        
+
+        # Yhdistettävien rank-tiedostojen määrä: simulate() kertoo käynnistettyjen prosessien määrän,
+        # joka voi olla pienempi kuin processes. Erillisessä combine_results-kutsussa lasketaan
+        # peräkkäiset olemassa olevat tiedostot rank 0:sta alkaen.
+        n_procs = args.get('n_sim_procs')
+        if n_procs is None:
+            n_procs = 0
+            while os.path.exists(save+str(n_procs)):
+                n_procs += 1
+            if n_procs == 0:
+                raise FileNotFoundError(f'combine_episodestats: no rank files {save}0...')
+        print(f'combining {n_procs} rank files')
+
         base=SimStats(args['timestep'],args['n_time'],args['n_employment'],args['n_pop'],
                             self.env,args['minimal'],args['min_age'],args['max_age'],args['min_retirementage'],
                             version=args['version'],params=args['gym_kwargs'],year=args['year'],gamma=args['gamma'],
@@ -507,11 +536,11 @@ class runner_stablebaselines3():
                             self.env,args['minimal'],args['min_age'],args['max_age'],args['min_retirementage'],
                             version=args['version'],params=args['gym_kwargs'],year=args['year'],gamma=args['gamma'],
                             silent=True,save_pop=args['save_pop'],parttime_actions=args['parttime_actions'])
-        for k in range(1,self.args['processes']):
+        for k in range(1,n_procs):
             eps.load_sim(save+str(k))
             base.append_episodestat(eps)
 
-        base.rescale_sim_with_procs(self.args['processes'])
+        base.rescale_sim_with_procs(n_procs)
 
         if results is None:
             base.save_sim(args['simfile']+'_combined')
@@ -519,5 +548,5 @@ class runner_stablebaselines3():
             base.save_sim(results+'_combined')
 
         # remove rank files
-        for k in range(0,self.args['processes']):
+        for k in range(0,n_procs):
             os.remove(save+str(k))
