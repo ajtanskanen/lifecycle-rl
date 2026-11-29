@@ -2007,7 +2007,7 @@ class PlotStats():
         plt.show()
 
         fig,ax = plt.subplots()
-        ax.plot(x,100*(self.episodestats.empstate[:,14])/self.episodestats.alive[:,0],
+        ax.plot(x,100*np.sum(self.episodestats.empstate[:,self.episodestats.sickleave_states],axis = 1)/self.episodestats.alive[:,0],
             label = 'sv-päivärahalla')
         ex,emp_statsratio = self.empstats.stats_svpaivaraha()
         ax.plot(ex,emp_statsratio,label = 'yli 230 pv svpv')
@@ -2262,7 +2262,8 @@ class PlotStats():
           'Putkessa {:.2f}\nÄitiysvapaalla {:.2f}\nIsyysvapaalla {:.2f}\nKotihoidontuella {:.2f}\n'.format(x[4],x[5],x[6],x[7])+\
           'VE+OA {:.2f}\nVE+kokoaika {:.2f}\nOsa-aikatyö {:.2f}\nTyövoiman ulkopuolella {:.2f}\n'.format(x[8],x[9],x[10],x[11])+\
           'Opiskelija/Armeija {:.2f}\nTM-tuki {:.2f}\n'.format(sum(x[k] for k in self.episodestats.student_states),x[13])+\
-          ('Äitiysvapaalla ilman työsuhdetta {:.2f}\n'.format(x[16]) if self.episodestats.motherleave_nonwork_state is not None else '')
+          ('Äitiysvapaalla ilman työsuhdetta {:.2f}\n'.format(x[16]) if self.episodestats.motherleave_nonwork_state is not None else '')+\
+          ('Sairauspäivärahalla, työsuhde {:.2f}\nSairauspäivärahalla ilman työsuhdetta {:.2f}\n'.format(x[14],x[17]) if self.episodestats.sickleave_nonwork_state is not None else '')
 
     def v2_groupstates(self,xx):
         x = self.group_taxes(xx)
@@ -3305,7 +3306,8 @@ class PlotStats():
             else:
                 ura_student = statistic[:,12]
             ura_tyomarkkinatuki = statistic[:,13]
-            ura_svpaiva = statistic[:,14]
+            ura_svpaiva = np.sum(statistic[:,[k for k in getattr(self.episodestats,'sickleave_states',[14]) if k<statistic.shape[1]]],axis=1) # 14 (+17 v12)
+            ura_sv_tyosuhde = statistic[:,14].copy() # työvoimaan vain työsuhteesta sairauspäivärahalla olevat (14), ei 17
         else:
             ura_osatyo = 0 #statistic[:,3]
 
@@ -3330,10 +3332,13 @@ class PlotStats():
                 ura_student /= scale
                 ura_tyomarkkinatuki /= scale
                 ura_svpaiva /= scale
+                ura_sv_tyosuhde /= scale
             else:
                 ura_osatyo = 0 #statistic[:,3]
 
-        ura_tyovoima = ura_svpaiva+ura_osatyo+ura_mother+ura_dad+ura_vetyo+ura_emp+ura_veosatyo+ura_pipe+ura_tyomarkkinatuki+ura_unemp
+        # työvoima: työlliset (ml. äitiysvapaa työsuhteesta 5, isyysvapaa 6 ja sairauspäiväraha työsuhteesta 14) ja työttömät;
+        # äitiysvapaa (16) ja sairauspäiväraha (17) ilman työsuhdetta eivät kuulu työvoimaan (vrt. episodestats.comp_workforce)
+        ura_tyovoima = ura_sv_tyosuhde+ura_osatyo+ura_mother+ura_dad+ura_vetyo+ura_emp+ura_veosatyo+ura_pipe+ura_tyomarkkinatuki+ura_unemp
 
         if no_ve:
             ura_ret[-2:-1] = None
@@ -3614,7 +3619,7 @@ class PlotStats():
                   'Työtön (ansio, putki, tmtuki)': [0,4,13],
                   'Vanhuuseläke (ml. työ)': [2,8,9],
                   'Työkyvyttömyyseläke': [3],
-                  'Muut (vanhempainvapaa, opiskelu, työvoiman ulkop.)': [5,6,7,11,12,14]}
+                  'Muut (vanhempainvapaa, opiskelu, työvoiman ulkop.)': [5,6,7,11,12,14]+([16,17] if self.episodestats.sickleave_nonwork_state is not None else [])}
 
         fig,axs = plt.subplots(1,2,figsize = (14,5))
         ax = axs[0]
@@ -4656,7 +4661,7 @@ class PlotStats():
 
     def test_emtr(self):
         maxt = self.map_age(64)
-        emtr_tilat = set([0,1,4,7,8,9,10,13,14])
+        emtr_tilat = set([0,1,4,7,8,9,10,13,14,17])
     
         for k in emtr_tilat:
             #mask = (self.episodestats.popempstate != k) 

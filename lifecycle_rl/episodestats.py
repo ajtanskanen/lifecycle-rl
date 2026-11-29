@@ -101,7 +101,7 @@ class EpisodeStats():
             self.n_states = 17
             self.add=self.add_v11
         elif self.version==12:
-            self.n_states = 17
+            self.n_states = 18
             self.add=self.add_v12
         elif self.version==101:
             self.n_states = 16
@@ -117,6 +117,9 @@ class EpisodeStats():
         self.motherleave_nonwork_state = 16 if self.version==12 else None
         self.student_states = [12,16] if self.working_student_state is not None else [12]
         self.motherleave_states = [5,16] if self.motherleave_nonwork_state is not None else [5] # kaikki äitiysvapaalla olevat
+        # sarake 17 (v12): sairauspäiväraha ilman työsuhdetta; tila 14 on v12:ssa sairauspäiväraha työsuhteesta
+        self.sickleave_nonwork_state = 17 if self.version==12 else None
+        self.sickleave_states = [14,17] if self.sickleave_nonwork_state is not None else [14] # kaikki sairauspäivärahalla olevat
         self.palkka_states = {1,10,16} if self.working_student_state is not None else {1,10} # palkkatyössä (ei ve+työ)
 
         self.reset(timestep,n_time,n_emps,n_pop,env,minimal,min_age,max_age,min_retirementage,year,params=params) #,lang=lang)
@@ -2202,6 +2205,19 @@ class EpisodeStats():
         elif newemp<0:
             self.deceiced[t] += 1    
 
+    def add_initial_state_v12(self,n: int,emp: int,p_tila: int,g: int,p_g: int) -> None:
+        '''
+        Lähtötilan (ikä min_age) kirjaus riville t=0: tilajakauma, elossa olevat ja väestötaulukko.
+        Tulot ja muut askeleen tiedot syntyvät vasta askeleesta, joten ne jäävät riville t=0 nolliksi.
+        '''
+        for tila,ryhma,k in ((emp,g,n),(p_tila,p_g,n+1)):
+            self.empstate[0,tila] += 1
+            self.gempstate[0,tila,ryhma] += 1
+            if tila != 15:
+                self.alive[0] += 1
+                self.galive[0,ryhma] += 1
+            self.popempstate[0,k] = tila
+
     def add_v12(self,n,act,r,state,newstate,q=None,debug=False,plot=False,aveV=None,pred_r=None):
 
         emp,_,_,_,_,a,_,_,_,_,_,\
@@ -2243,6 +2259,11 @@ class EpisodeStats():
             #    newemp=16
             #if p_tila==12 and act[1]>0: # töissä oleva opiskelija
             #    p_tila=16
+
+            # episodin ensimmäinen askel: kirjataan myös lähtötila (reset) riville t=0,
+            # muuten rivi jää nollaksi ja kaikki näyttävät aloittavan tilasta 0
+            if round((a-self.min_age)*self.inv_timestep) == 0:
+                self.add_initial_state_v12(n,int(emp),int(p_tila_vanha),int(g),int(p_g))
 
             self.empstate[t,newemp] += 1
             self.empstate[t,p_tila] += 1
@@ -3606,7 +3627,7 @@ class EpisodeStats():
                     e=int(self.popempstate[t,k])
                     if e in self.palkka_states or e in {8,9}:
                         ps[t,e] += self.infostats_pop_wage[t,k]
-                    elif e in set([0,2,3,4,5,6,7,10,11,12,13,14,16]):
+                    elif e in set([0,2,3,4,5,6,7,10,11,12,13,14,16,17]):
                         if include_kela:
                             ps[t,e] += self.infostats_pop_potential_wage[t,k]*(1-self.infostats_pop_wage_reduction[t,k])
                         else:
@@ -3622,7 +3643,7 @@ class EpisodeStats():
             for k in range(self.n_pop):
                 for t in range(min_cage,max_cage):
                     e=int(self.popempstate[t,k])
-                    if e in set([3,14]):
+                    if e in set([3,14,17]):
                         ps[t,0] += self.infostats_pop_potential_wage[t,k]*(1-self.infostats_pop_wage_reduction[t,k])
 
             a_ps = np.sum(scalex[min_cage:max_cage,0]*ps[min_cage:max_cage,0])
