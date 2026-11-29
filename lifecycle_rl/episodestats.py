@@ -311,6 +311,7 @@ class EpisodeStats():
             self.infostats_lleft = np.zeros((self.n_time,self.n_pop),dtype=float)
             self.infostats_pop_prefnoise = np.zeros((self.n_time,self.n_pop),dtype=np.float32) # työn mieluisuus (prefnoise), v12
             self.infostats_pop_aitiyspaivaraha = np.zeros((self.n_time,self.n_pop),dtype=np.float32) # äitiysraha €/kk (ei skaalausta)
+            self.infostats_pop_sairauspaivaraha = np.zeros((self.n_time,self.n_pop),dtype=np.float32) # sairauspäiväraha €/kk (ei skaalausta)
 
         self.infostats_pt_act = np.zeros((self.n_time,n_emps,self.n_groups,3),dtype = np.int64)
         self.infostats_puoliso = np.zeros((self.n_time,n_emps),dtype = np.int64)
@@ -427,6 +428,7 @@ class EpisodeStats():
                 self.infostats_pop_emtr[t,n] = q[person+'emtr']
                 self.infostats_pop_tva[t,n] = q[person+'tva']
                 self.infostats_pop_aitiyspaivaraha[t,n] = q[person+'aitiyspaivaraha'] # €/kk
+                self.infostats_pop_sairauspaivaraha[t,n] = q[person+'sairauspaivaraha'] # €/kk
                 self.infostats_pop_potential_wage[t,n] = q[person+'potential_wage']*self.timestep # ei skaalausta kuukausilla, koska on jo vuositasossa *scale
                 if self.stat_pop_diswage5y[n,0]<1.0:
                     self.stat_pop_diswage5y[n,0] += q[person+'dis_wage5y']
@@ -593,6 +595,8 @@ class EpisodeStats():
                 self.infostats_pop_prefnoise = np.append(self.infostats_pop_prefnoise[:,:self.n_pop],cc.infostats_pop_prefnoise[:,:cc.n_pop],axis=1)
             if getattr(self,'infostats_pop_aitiyspaivaraha',None) is not None and getattr(cc,'infostats_pop_aitiyspaivaraha',None) is not None:
                 self.infostats_pop_aitiyspaivaraha = np.append(self.infostats_pop_aitiyspaivaraha[:,:self.n_pop],cc.infostats_pop_aitiyspaivaraha[:,:cc.n_pop],axis=1)
+            if getattr(self,'infostats_pop_sairauspaivaraha',None) is not None and getattr(cc,'infostats_pop_sairauspaivaraha',None) is not None:
+                self.infostats_pop_sairauspaivaraha = np.append(self.infostats_pop_sairauspaivaraha[:,:self.n_pop],cc.infostats_pop_sairauspaivaraha[:,:cc.n_pop],axis=1)
 
         self.infostats_poptulot_netto = np.append(self.infostats_poptulot_netto[:,:self.n_pop],cc.infostats_poptulot_netto[:,:cc.n_pop],axis=1)
         self.infostats_sairausvakuutus += cc.infostats_sairausvakuutus
@@ -2809,6 +2813,8 @@ class EpisodeStats():
                 _ = f.create_dataset('infostats_pop_prefnoise', data=self.infostats_pop_prefnoise, dtype=np.float32,compression="gzip", compression_opts=9)
             if getattr(self,'infostats_pop_aitiyspaivaraha',None) is not None:
                 _ = f.create_dataset('infostats_pop_aitiyspaivaraha', data=self.infostats_pop_aitiyspaivaraha, dtype=np.float32,compression="gzip", compression_opts=9)
+            if getattr(self,'infostats_pop_sairauspaivaraha',None) is not None:
+                _ = f.create_dataset('infostats_pop_sairauspaivaraha', data=self.infostats_pop_sairauspaivaraha, dtype=np.float32,compression="gzip", compression_opts=9)
             _ = f.create_dataset('infostats_npv0', data=self.infostats_npv0, dtype=ftype,compression="gzip", compression_opts=9)
             _ = f.create_dataset('infostats_pop_puoliso', data=self.infostats_pop_puoliso, dtype=ftype,compression="gzip", compression_opts=9)
             _ = f.create_dataset('infostats_group', data=self.infostats_group, dtype = np.int8,compression="gzip", compression_opts=9)
@@ -3205,6 +3211,10 @@ class EpisodeStats():
             self.infostats_pop_aitiyspaivaraha = f['infostats_pop_aitiyspaivaraha'][()]
         else:
             self.infostats_pop_aitiyspaivaraha = None # vanha tallennus
+        if 'infostats_pop_sairauspaivaraha' in f.keys():
+            self.infostats_pop_sairauspaivaraha = f['infostats_pop_sairauspaivaraha'][()]
+        else:
+            self.infostats_pop_sairauspaivaraha = None # vanha tallennus
 
         # tallennettu gini_coef voi olla laskettu vanhalla määritelmällä (henkilöiden neljännesvuositulot),
         # joten se lasketaan tarvittaessa uudelleen comp_gini():llä
