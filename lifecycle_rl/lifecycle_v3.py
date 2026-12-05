@@ -132,6 +132,8 @@ class Lifecycle():
                 'include_halftoe': self.include_halftoe,
                 'porrasta_toe': self.porrasta_toe,
                 'include_ove': self.include_ove,
+                'include_immigration': self.include_immigration,
+                'include_emigration': self.include_emigration,
                 'unemp_limit_reemp': self.unemp_limit_reemp,
                 'extra_ppr': self.extra_ppr,
                 'startage': self.startage,
@@ -300,6 +302,8 @@ class Lifecycle():
         self.include_halftoe=None
         self.porrasta_toe=None
         self.include_ove=True
+        self.include_immigration=True # maahanmuuttajat (v12): osa elinkaarista alkaa saapumisiässä ilman työhistoriaa
+        self.include_emigration=True # maastamuutto (v12): tila ulkomailla, työeläke maksetaan ulkomaille, kantaväestö voi palata
         self.unemp_limit_reemp=True
         self.extra_ppr=0
         self.startage=self.min_age
@@ -509,6 +513,12 @@ class Lifecycle():
             elif key=='include_ove':
                 if value is not None:
                     self.include_ove=value
+            elif key=='include_immigration':
+                if value is not None:
+                    self.include_immigration=value
+            elif key=='include_emigration':
+                if value is not None:
+                    self.include_emigration=value
             elif key=='unemp_limit_reemp':
                 if value is not None:
                     self.unemp_limit_reemp=value

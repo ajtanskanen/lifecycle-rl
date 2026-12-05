@@ -30,6 +30,25 @@ class Empstats():
         else:
             return self.emp_stats_tyovoimatutkimus(g=g)
         
+    def stat_emprate_by_background(self) -> dict:
+        '''
+        Työllisyysaste (%) 20-64-vuotiaista syntyperän ja sukupuolen mukaan, työvoimatutkimus:
+        Tilastokeskus 15bm (väestö työmarkkina-aseman, sukupuolen ja syntyperän mukaan, vuositiedot).
+        Avaimet (tausta, sukupuoli): tausta 'kaikki' | 'suom' | 'ulk', sukupuoli 'kaikki' | 'miehet' | 'naiset'.
+        Huom: mallin työllisyys on kalibroitu työssäkäyntitilastoon, joka antaa hieman eri tason kuin työvoimatutkimus.
+        Vuodet 2023-2025; muille vuosille lähin.
+        '''
+        data = { # vuosi: (kaikki, miehet, naiset) kullekin taustalle
+            2023: {'kaikki': (77.9,77.9,78.0), 'suom': (79.0,78.4,79.6), 'ulk': (69.5,73.3,65.5)},
+            2024: {'kaikki': (76.7,76.8,76.6), 'suom': (78.2,77.5,79.0), 'ulk': (65.7,71.6,59.6)},
+            2025: {'kaikki': (76.0,76.4,75.6), 'suom': (78.1,77.3,78.8), 'ulk': (63.0,70.4,55.9)},
+        }
+        year = min(max(self.year,2023),2025)
+        out = {}
+        for tausta,(k,m,n) in data[year].items():
+            out[(tausta,'kaikki')],out[(tausta,'miehet')],out[(tausta,'naiset')] = k,m,n
+        return out
+
     def emp_stats_family(self,g=0):
         '''
         työssä olevien osuus väestöstä (18-64-vuotiaat) perheaseman mukaan
@@ -1660,16 +1679,21 @@ class Empstats():
             q[self.labels['lapsia']] = lapsia
             q[self.labels['työllisiä']]=2_423_548  # TK, työssäkäynti # 2_423_548 # TK, työssäkäynti # 2_528_000 # TK
             q[self.labels['työssä ja eläkkeellä']]=31_000 # ETK 2020
+            # ETK, Työ- ja kansaneläkkeensaajat eläkelajeittain (elsa_k02_laji), Suomessa asuvat 31.12.2025, iät 18-90 kuten mallissa.
+            # eläkkeellä: omaeläke pl. osa-aikaeläke ja osittainen varhennettu vanhuuseläke (mallin tilat 2, 3, 8, 9)
+            # vanhuuseläkkeellä: sama 65-90-vuotiaat (mallissa alimmasta vanhuuseläkeiästä 64,5 v alkaen)
+            q[self.labels['eläkkeellä']]=1_462_679
+            q[self.labels['vanhuuseläkkeellä']]=1_273_751
             q[self.labels['työssä 63+']]=103_394 # ETK 2020
             q[self.labels['palkansaajia']]=2_204_000 # TK
             q[self.labels['ansiosidonnaisella']]=124_084	  # Kelan tilasto 2025
             q[self.labels['tmtuella']]=189_780  # Kelan tilasto 31.12.2018
             q[self.labels['isyysvapaalla']]=59_640 # Kelan tilasto 2018
             q[self.labels['kotihoidontuella']]=79_880 # saajia Kelan tilasto 2018
-            q[self.labels['työkyvyttömyyseläke']]=175_669  
+            q[self.labels['työkyvyttömyyseläke']]=172_329 # ETK elsa_k02_laji, Suomessa asuvat 18-64 v 31.12.2025 (työ- ja kansaneläke)
             q[self.labels['vanhempainvapaalla']]=84_387 # Kelan tilasto 2018
             q[self.labels['opiskelijoita']]=126153+118325
-            q[self.labels['ovella']]=70_843 # 2024
+            q[self.labels['ovella']]=66_592 # ETK elsa_k02_laji, Suomessa asuvat 18-90 v 31.12.2025
             q[self.labels['pareja']]=1_276_202
             q[self.labels['lapsiperheitä']]=552034
             q[self.labels['yksinhuoltajia']] =   188_866   
@@ -1694,7 +1718,12 @@ class Empstats():
             q[self.labels['pareja']]=1_276_202
             q[self.labels['lapsiperheitä']] = 552_034
             q[self.labels['yksinhuoltajia']] =   188_866  
-        
+
+        if self.year >= 2024:
+            # ulkomailla syntyneet 18-64-vuotiaat: TK 2024 ikäkohtaiset osuudet (econogym Rates.get_foreign_background_share_v12)
+            # väestöpainoin 13,16 % 18-64-vuotiaista; vrt. EpisodeStats.comp_immigrant_counts
+            q[self.labels.get('ulkomaalaistaustaisia 18-64','ulkomaalaistaustaisia 18-64')] = 0.1316*self.comp_demog_agesum(18,64)
+
         return q
         
     def get_tyotulosumma(self,y: int):

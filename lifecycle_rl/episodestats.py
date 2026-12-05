@@ -101,7 +101,8 @@ class EpisodeStats():
             self.n_states = 17
             self.add=self.add_v11
         elif self.version==12:
-            self.n_states = 18
+            # 18 tilastotilaa (0-17); maastamuuton kanssa 19 (18 = ulkomailla), ks. env.get_n_states
+            self.n_states = int(n_emps) if n_emps is not None and int(n_emps) >= 18 else 18
             self.add=self.add_v12
         elif self.version==101:
             self.n_states = 16
@@ -271,7 +272,19 @@ class EpisodeStats():
         self.stat_pension = np.zeros((self.n_time,n_emps),dtype=float)
         self.stat_unemp_after_ra = np.zeros((self.n_time,n_emps),dtype=float)
         self.poprewstate = np.zeros((self.n_time,self.n_pop),dtype=float)
-        self.popempstate = np.zeros((self.n_time,self.n_pop),dtype = np.int8)
+        # v12: rivit ennen episodin alkua (maahanmuuttajat ennen saapumista) ovat tilassa 15, joten ne eivät näy
+        # elossa olevina; kantaväestön rivit kirjoitetaan 18-vuotiaasta alkaen joka tapauksessa
+        self.popempstate = np.full((self.n_time,self.n_pop),15 if self.version==12 else 0,dtype = np.int8)
+        self.popstartage = np.full(self.n_pop,self.min_age,dtype = np.float32) # episodin alkuikä (maahanmuuttajilla saapumisikä)
+        self.popemigrated = np.zeros(self.n_pop,dtype = np.float32) # ensimmäisen maastamuuton ikä, 0 = ei muuttanut
+        self.popimmigrant = np.zeros(self.n_pop,dtype = np.int8) # 1 = ulkomaalaistaustainen henkilö
+        self.stat_emigrated = np.zeros((self.n_time,1),dtype = float) # maastamuuttaneet henkilöt aika-askeleella t
+        self.stat_returned = np.zeros((self.n_time,1),dtype = float) # paluumuuttaneet henkilöt aika-askeleella t
+        self.stat_immigrated = np.zeros((self.n_time,1),dtype = float) # maahan saapuneet henkilöt aika-askeleella t
+        self.stat_abroad = np.zeros((self.n_time,1),dtype = float) # ulkomailla asuvat (tila 18) elossa olevat henkilöt
+        self.stat_tyoelake_abroad = np.zeros((self.n_time,1),dtype = float) # ulkomaille maksettu työeläke, € (kuten infostats_tyoelake)
+        self.stat_taxes_abroad = np.zeros((self.n_time,1),dtype = float) # ulkomaille maksetun työeläkkeen verot, €
+        self._episode_n = -1 # add_v12: viimeksi aloitettu episodi (henkilöindeksi)
         self.infostats_poptulot_netto = np.zeros((self.n_time,self.n_pop),dtype=float)
 
         if self.save_pop:
@@ -452,6 +465,9 @@ class EpisodeStats():
             self.infostats_alv[t] += q[person+'alv']*scale
             self.infostats_alv_group[t,g] += q[person+'alv']*scale
             
+    # muuttoliikkeen aikasarjat (n_time,1), summataan yhdistettäessä ja tallennetaan
+    MIGRATION_STATS = ('stat_emigrated','stat_returned','stat_immigrated','stat_abroad','stat_tyoelake_abroad','stat_taxes_abroad')
+
     # scale_sim():n tilakohtaisiksi keskiarvoiksi muuttamat muuttujat ja niiden painot
     AVERAGED_BY_EMPSTATE = ('stat_tyoura','time_in_state','stat_wage_reduction','stat_unemp_after_ra',
                             'stat_paidpension','stat_pension','salaries_emp')
@@ -555,6 +571,11 @@ class EpisodeStats():
         self.infostats_tyelpremium += cc.infostats_tyelpremium
         self.infostats_tyelpremium_group += cc.infostats_tyelpremium_group
         self.popempstate = np.append(self.popempstate,cc.popempstate,axis=1)
+        self.popstartage = np.append(self.popstartage[:self.n_pop],cc.popstartage[:cc.n_pop])
+        self.popemigrated = np.append(self.popemigrated[:self.n_pop],cc.popemigrated[:cc.n_pop])
+        self.popimmigrant = np.append(self.popimmigrant[:self.n_pop],cc.popimmigrant[:cc.n_pop])
+        for key in self.MIGRATION_STATS:
+            setattr(self,key,getattr(self,key)+getattr(cc,key))
 
         if self.save_pop:
             self.infostats_group = np.append(self.infostats_group[:,:self.n_pop],cc.infostats_group,axis=0)
@@ -2209,24 +2230,167 @@ class EpisodeStats():
         elif newemp<0:
             self.deceiced[t] += 1    
 
-    def add_initial_state_v12(self,n: int,emp: int,p_tila: int,g: int,p_g: int) -> None:
+    ABROAD = 18 # tilastotila: ulkomailla (ympäristön tila 16 maastamuuton kanssa)
+
+    def add_abroad_v12(self,n: int,t: int,age: float,emp_old: int,emp: int,k: int,alku: str,q: dict) -> None:
         '''
-        Lähtötilan (ikä min_age) kirjaus riville t=0: tilajakauma, elossa olevat ja väestötaulukko.
-        Tulot ja muut askeleen tiedot syntyvät vasta askeleesta, joten ne jäävät riville t=0 nolliksi.
+        Muuttoliikkeen kirjaus henkilölle k aika-askeleella t: maastamuutto (tila -> 18), paluumuutto (18 -> muu kuin 15)
+        sekä ulkomailla asuvien lukumäärä, ulkomaille maksettu työeläke ja sen verot.
+        Ulkomailla asuvat eivät kuulu elossa oleviin (alive), mutta eläke ja verot sisältyvät summiin (add_taxes).
+        '''
+        if emp == self.ABROAD:
+            if emp_old != self.ABROAD:
+                self.stat_emigrated[t] += 1
+                if self.popemigrated[k] <= 0:
+                    self.popemigrated[k] = age
+            self.stat_abroad[t] += 1
+            scale = self.timestep*12
+            self.stat_tyoelake_abroad[t] += q.get(alku+'tyoelake_ulkomaille',0.0)*scale
+            if q.get(alku+'tyoelake_ulkomaille',0.0) > 0:
+                self.stat_taxes_abroad[t] += q[alku+'verot']*scale
+        elif emp_old == self.ABROAD and emp != 15:
+            self.stat_returned[t] += 1
+
+    def comp_migration(self) -> dict:
+        '''
+        Muuttoliikkeen yhteenveto vuositasolla, skaalattu väestöön kuten comp_budget (paino demog/alive iän mukaan):
+        maahan saapuneet, maastamuuttajat ja paluumuuttajat henkeä/v, ulkomailla asuvat (vakaa tila),
+        ulkomaille maksettu työeläke ja sen verot €/v.
+        '''
+        scalex = np.squeeze(self.get_scalex())
+        res = {}
+        for key,name in (('stat_immigrated','maahanmuuttajia_v'),('stat_emigrated','maastamuuttajia_v'),('stat_returned','paluumuuttajia_v'),
+                         ('stat_tyoelake_abroad','tyoelake_ulkomaille_e_v'),('stat_taxes_abroad','verot_ulkomaille_e_v')):
+            res[name] = float(np.sum(np.squeeze(getattr(self,key))*scalex))
+        res['ulkomailla_henkea'] = float(np.sum(np.squeeze(self.stat_abroad)*scalex))/self.inv_timestep
+        return res
+
+    def comp_immigrant_share(self,min_age: float = 18,max_age: float = 64) -> tuple:
+        '''
+        Ulkomailla syntyneiden osuus Suomessa asuvista (tilat muut kuin 15 ja 18) iän mukaan väestötaulukosta
+        (popempstate, popimmigrant). Palauttaa (iät, osuudet vuoden välein, osuus iässä min_age..max_age väestöpainoin).
+        '''
+        emp = self.popempstate
+        resident = (emp != 15) & (emp != self.ABROAD)
+        imm = resident & (self.popimmigrant[None,:emp.shape[1]] > 0)
+        ages = self.min_age+np.arange(emp.shape[0])*self.timestep
+        n_res = resident.sum(axis=1).astype(float)
+        n_imm = imm.sum(axis=1).astype(float)
+        years = np.arange(int(self.min_age),int(np.max(ages))+1)
+        share = np.array([n_imm[(ages>=y)&(ages<y+1)].sum()/max(1.0,n_res[(ages>=y)&(ages<y+1)].sum()) for y in years])
+        mask = (ages>=min_age)&(ages<max_age+1)
+        scalex = np.squeeze(self.get_scalex())
+        total = float(np.sum((n_imm*scalex)[mask])/max(1.0,np.sum((n_res*scalex)[mask])))
+        return years,share,total
+
+    def comp_immigrant_counts(self,emp: np.ndarray,kaikkitilat: list) -> dict:
+        '''
+        Ulkomaalaistaustaisten (popimmigrant) lukumäärä Suomessa asuvista väestötasolle skaalattuna, kaikki iät ja 18-64.
+        emp: väestötasolle skaalattu tilajakauma (aika x tilat, kuten comp_participants); kunkin ajanhetken asukasmäärä
+        jaetaan ulkomaalaistaustaisiin väestötaulukon (popempstate) osuuden mukaan. Tyhjä, jos taustatietoa ei ole.
+        '''
+        imm_pop = getattr(self,'popimmigrant',None)
+        if imm_pop is None or not np.any(imm_pop > 0) or getattr(self,'popempstate',None) is None:
+            return {}
+        pop = self.popempstate
+        resident = (pop != 15) & (pop != self.ABROAD)
+        n_res = resident.sum(axis=1).astype(float)
+        n_imm = (resident & (imm_pop[None,:pop.shape[1]] > 0)).sum(axis=1).astype(float)
+        osuus = n_imm/np.maximum(1.0,n_res)
+        asukkaita = np.sum(emp[:,kaikkitilat],axis=1)
+        n = min(len(osuus),len(asukkaita))
+        ulk = osuus[:n]*asukkaita[:n]
+        a0,a1 = self.map_age(18),min(n,self.map_age(65))
+        return {self.labels.get('ulkomaalaistaustaisia','ulkomaalaistaustaisia'): float(np.sum(ulk)),
+                self.labels.get('ulkomaalaistaustaisia 18-64','ulkomaalaistaustaisia 18-64'): float(np.sum(ulk[a0:a1]))}
+
+    def comp_emprate_by_background(self,min_age: float = 20,max_age: float = 64) -> dict:
+        '''
+        Työllisyysaste (%) taustan (kaikki, suom, ulk) ja sukupuolen (kaikki, miehet, naiset) mukaan väestötaulukosta
+        (popempstate, popimmigrant, infostats_group). Työllisiä ovat tilat kuten comp_empratios: kokoaikatyö 1,
+        äitiys- ja isyysvapaa työsuhteella 5 ja 6, ve+työ 8 ja 9, osatyö 10, sv-päiväraha työsuhteella 14.
+        Nimittäjänä Suomessa asuvat (ei kuolleet 15 eikä ulkomailla 18).
+        Palauttaa {'ages': kokonaislukuiät, 'profile': {(tausta,sukupuoli): aste iän mukaan},
+                   'rate': {(tausta,sukupuoli): aste iässä min_age..max_age}, 'n': henkilöaskeleet}.
+        Tyhjä, jos taustatietoa ei ole.
+        '''
+        imm_pop = getattr(self,'popimmigrant',None)
+        if imm_pop is None or not np.any(imm_pop > 0) or getattr(self,'popempstate',None) is None:
+            return {}
+        emp = self.popempstate
+        n = emp.shape[1]
+        resident = (emp != 15) & (emp != self.ABROAD)
+        employed = np.isin(emp,[1,5,6,8,9,10,14]) & resident
+        imm = imm_pop[:n] > 0
+        women = self.infostats_group[:n,0] >= 3
+        ages = self.min_age+np.arange(emp.shape[0])*self.timestep
+        years = np.arange(int(self.min_age),int(np.max(ages))+1)
+        yi = np.floor(ages).astype(int)-int(self.min_age)
+        out = {'ages': years,'profile': {},'rate': {},'n': {}}
+        mask_age = (ages >= min_age) & (ages < max_age+1)
+        for tausta,bm in (('kaikki',np.ones(n,bool)),('suom',~imm),('ulk',imm)):
+            for sukupuoli,sm in (('kaikki',np.ones(n,bool)),('miehet',~women),('naiset',women)):
+                cols = bm & sm
+                res_t = resident[:,cols].sum(axis=1).astype(float)
+                emp_t = employed[:,cols].sum(axis=1).astype(float)
+                res_y = np.bincount(yi,weights=res_t,minlength=len(years))
+                emp_y = np.bincount(yi,weights=emp_t,minlength=len(years))
+                with np.errstate(invalid='ignore',divide='ignore'):
+                    out['profile'][(tausta,sukupuoli)] = np.where(res_y > 0,100*emp_y/np.maximum(res_y,1),np.nan)
+                out['rate'][(tausta,sukupuoli)] = 100*emp_t[mask_age].sum()/max(1.0,res_t[mask_age].sum())
+                out['n'][(tausta,sukupuoli)] = int(res_t[mask_age].sum())
+        return out
+
+    def comp_couple_background(self,min_age: float = 18,max_age: float = 64) -> dict:
+        '''
+        Parien taustarakenne henkilöaskelina väestötaulukosta (popempstate, popimmigrant, infostats_pop_puoliso):
+        Suomessa asuvista min_age..max_age-vuotiaista parisuhteessa olevien osuus ja niistä puolison taustan mukaan.
+        Henkilön n puoliso on n^1 (päähenkilö parillinen, puoliso pariton). Tyhjä, jos tietoja ei ole.
+        '''
+        if getattr(self,'infostats_pop_puoliso',None) is None or not np.any(getattr(self,'popimmigrant',np.zeros(1)) > 0):
+            return {}
+        emp = self.popempstate
+        n = emp.shape[1] - emp.shape[1] % 2
+        emp = emp[:,:n]
+        imm = self.popimmigrant[:n] > 0
+        imm_partner = imm[np.arange(n) ^ 1]
+        ages = self.min_age+np.arange(emp.shape[0])*self.timestep
+        rows = (ages >= min_age) & (ages < max_age+1)
+        resident = (emp != 15) & (emp != self.ABROAD)
+        partnered = resident & resident[:,np.arange(n) ^ 1] & (self.infostats_pop_puoliso[:,:n] > 0)
+        out = {}
+        for nimi,ryhma in (('ulk',imm),('suom',~imm)):
+            asuu = (resident & ryhma[None,:])[rows].sum()
+            pari = (partnered & ryhma[None,:])[rows]
+            out[nimi+'_parisuhteessa'] = pari.sum()/max(1,asuu)
+            out[nimi+'_puoliso_ulk'] = (pari & imm_partner[None,:]).sum()/max(1,pari.sum())
+        return out
+
+    def add_initial_state_v12(self,n: int,emp: int,p_tila: int,g: int,p_g: int,puoliso: int = 0,t0: int = 0,age: float = None) -> None:
+        '''
+        Lähtötilan kirjaus episodin alkuriville t0 (kantaväestö 18 v eli t0=0, maahanmuuttajat saapumisikä):
+        tilajakauma, elossa olevat, parisuhde ja väestötaulukko.
+        Tulot ja muut askeleen tiedot syntyvät vasta askeleesta, joten ne jäävät riville t0 nolliksi.
         '''
         for tila,ryhma,k in ((emp,g,n),(p_tila,p_g,n+1)):
-            self.empstate[0,tila] += 1
-            self.gempstate[0,tila,ryhma] += 1
+            self.empstate[t0,tila] += 1
+            self.gempstate[t0,tila,ryhma] += 1
             if tila != 15:
-                self.alive[0] += 1
-                self.galive[0,ryhma] += 1
-            self.popempstate[0,k] = tila
+                self.alive[t0] += 1
+                self.galive[t0,ryhma] += 1
+                self.infostats_puoliso[t0,tila] += puoliso
+            self.popempstate[t0,k] = tila
+            self.popstartage[k] = self.min_age+t0*self.timestep if age is None else age
+            if t0 > 0 and tila != 15:
+                self.stat_immigrated[t0] += 1
+            if self.save_pop:
+                self.infostats_pop_puoliso[t0,k] = puoliso
 
     def add_v12(self,n,act,r,state,newstate,q=None,debug=False,plot=False,aveV=None,pred_r=None):
 
         emp,_,_,_,_,a,_,_,_,_,_,\
             _,_,_,_,_,_,_,_,_,_,_,\
-            _,_,_,_,_,_,p_tila_vanha,_,_,\
+            _,_,_,_,_,puoliso_vanha,p_tila_vanha,_,_,\
             _,_,_,_,_,_,_,_,_,_,\
             _,_,_,_,_,_,_,_,_,_,\
             _,_,_,_,_,_,_,_,_,_,_,_,\
@@ -2244,6 +2408,14 @@ class EpisodeStats():
             main_hc,p_hc\
             =self.env.unwrapped.states.state_decode(newstate)
         pt_act,s_pt_act = q['omat_pt_act'],q['puoliso_pt_act'] # tuntivalinta ei ole tilassa
+
+        # työsuhde-lippu: äitiysvapaa (5) ja sairausloma (14) ilman työsuhdetta kirjataan tilastoissa tiloiksi 16 ja 17
+        envu = self.env.unwrapped
+        if hasattr(envu.states,'decode_tyosuhde'):
+            m_ts,s_ts = envu.states.decode_tyosuhde(state)
+            emp,p_tila_vanha = envu.stats_state(int(emp),m_ts),envu.stats_state(int(p_tila_vanha),s_ts)
+            m_ts,s_ts = envu.states.decode_tyosuhde(newstate)
+            newemp,p_tila = envu.stats_state(int(newemp),m_ts),envu.stats_state(int(p_tila),s_ts)
 
         t=round((a2-self.min_age)*self.inv_timestep)#-1
         if a2>a and newemp>=0: # new state is not reset (age2>age) 
@@ -2264,14 +2436,27 @@ class EpisodeStats():
             #if p_tila==12 and act[1]>0: # töissä oleva opiskelija
             #    p_tila=16
 
-            # episodin ensimmäinen askel: kirjataan myös lähtötila (reset) riville t=0,
+            # episodin ensimmäinen askel: kirjataan myös lähtötila (reset) alkuiän riville (kantaväestö t=0),
             # muuten rivi jää nollaksi ja kaikki näyttävät aloittavan tilasta 0
-            if round((a-self.min_age)*self.inv_timestep) == 0:
-                self.add_initial_state_v12(n,int(emp),int(p_tila_vanha),int(g),int(p_g))
+            if n != getattr(self,'_episode_n',-1):
+                self._episode_n = n
+                t0 = int(round((a-self.min_age)*self.inv_timestep))
+                self.add_initial_state_v12(n,int(emp),int(p_tila_vanha),int(g),int(p_g),puoliso = int(puoliso_vanha),t0 = t0,age = float(a))
+                if q is not None:
+                    # henkilökohtainen tausta (seka-pareissa puolisot eroavat); vanhoissa tiedoissa vain kotitalouden lippu
+                    self.popimmigrant[n] = int(q.get('omat_ulkomaalaistausta',q.get('immigrant',0)))
+                    self.popimmigrant[n+1] = int(q.get('puoliso_ulkomaalaistausta',q.get('immigrant',0)))
+
+            # muuttoliike; ulkomailla asuvat (tila 18) eivät kuulu elossa oleviin
+            if q is not None and self.n_states > self.ABROAD:
+                self.add_abroad_v12(n,t,float(a2),int(emp),int(newemp),n,'omat_',q)
+                self.add_abroad_v12(n,t,float(a2),int(p_tila_vanha),int(p_tila),n+1,'puoliso_',q)
 
             self.empstate[t,newemp] += 1
             self.empstate[t,p_tila] += 1
-            if newemp!= 15:
+            if newemp == self.ABROAD and q is not None:
+                self.add_taxes(t,q,newemp,n,g,person='omat_') # ulkomaille maksettu eläke ja sen verot summiin
+            if newemp not in (15,self.ABROAD):
                 self.alive[t] += 1
                 self.galive[t,g] += 1
                 #self.pop_alive[t,n] = 1
@@ -2316,7 +2501,9 @@ class EpisodeStats():
                 if q is not None:
                     self.add_taxes(t,q,newemp,n,g,person='omat_')
                 
-            if p_tila != 15:
+            if p_tila == self.ABROAD and q is not None:
+                self.add_taxes(t,q,p_tila,n+1,p_g,person='puoliso_') # ulkomaille maksettu eläke ja sen verot summiin
+            if p_tila not in (15,self.ABROAD):
                 self.alive[t] += 1
                 self.galive[t,p_g] += 1
                 #self.pop_alive[t,n+1] = 1
@@ -2711,6 +2898,11 @@ class EpisodeStats():
         _ = f.create_dataset('stat_pension', data=self.stat_pension, dtype=ftype,compression="gzip", compression_opts=9)
         _ = f.create_dataset('stat_paidpension', data=self.stat_paidpension, dtype=ftype,compression="gzip", compression_opts=9)
         _ = f.create_dataset('popempstate', data=self.popempstate, dtype = np.int8,compression="gzip", compression_opts=9)
+        _ = f.create_dataset('popstartage', data=self.popstartage, dtype = np.float32,compression="gzip", compression_opts=9)
+        _ = f.create_dataset('popemigrated', data=self.popemigrated, dtype = np.float32,compression="gzip", compression_opts=9)
+        _ = f.create_dataset('popimmigrant', data=self.popimmigrant, dtype = np.int8,compression="gzip", compression_opts=9)
+        for key in self.MIGRATION_STATS:
+            _ = f.create_dataset(key, data=getattr(self,key), dtype = float,compression="gzip", compression_opts=9)
         _ = f.create_dataset('stat_wage_reduction', data=self.stat_wage_reduction, dtype=ftype,compression="gzip", compression_opts=9)
         _ = f.create_dataset('stat_wage_reduction_g', data=self.stat_wage_reduction_g, dtype=ftype,compression="gzip", compression_opts=9)
         _ = f.create_dataset('infostats_taxes', data=self.infostats_taxes, dtype=ftype,compression="gzip", compression_opts=9)
@@ -2909,6 +3101,8 @@ class EpisodeStats():
 
         self.empstate=f['empstate'][()]
         self.gempstate=f['gempstate'][()]
+        if self.version==12:
+            self.n_states = self.empstate.shape[1] # 18, tai 19 maastamuuton kanssa
         self.deceiced=f['deceiced'][()]
         self.rewstate=f['rewstate'][()]
         if 'poprewstate' in f.keys():
@@ -2945,6 +3139,15 @@ class EpisodeStats():
             self.infostats_pop_paidpension=f['infostats_pop_paidpension'][()]
 
         self.popempstate=f['popempstate'][()]
+        if 'popstartage' in f.keys():
+            self.popstartage = f['popstartage'][()]
+        else:
+            self.popstartage = np.full(self.popempstate.shape[1],self.min_age,dtype = np.float32) # vanha tallennus: kaikki 18-vuotiaasta
+        # vanha tallennus: ei muuttoliiketietoja -> nollat
+        self.popemigrated = f['popemigrated'][()] if 'popemigrated' in f.keys() else np.zeros(self.popempstate.shape[1],dtype = np.float32)
+        self.popimmigrant = f['popimmigrant'][()] if 'popimmigrant' in f.keys() else (self.popstartage > self.min_age).astype(np.int8)
+        for key in self.MIGRATION_STATS:
+            setattr(self,key,f[key][()] if key in f.keys() else np.zeros((self.popempstate.shape[0],1)))
         self.stat_wage_reduction=f['stat_wage_reduction'][()]
 
         if 'stat_unemp_len' in f.keys():
@@ -3418,7 +3621,7 @@ class EpisodeStats():
             return
         for t in range(self.n_time):
             for k in range(0,self.n_pop,2):
-                if self.infostats_pop_puoliso[t,k]>0 and self.popempstate[t,k]!=15:
+                if self.infostats_pop_puoliso[t,k]>0 and self.popempstate[t,k] not in (15,self.ABROAD):
                     m_g=self.infostats_group[k]
                     p_g=self.infostats_group[k+1]-3
                     spouse_g[m_g,p_g] += 1
@@ -4251,6 +4454,8 @@ class EpisodeStats():
             self.stats_parttime=self.demogstates[:,10]+self.demogstates[:,8]
             self.stats_unemployed=self.demogstates[:,0]+self.demogstates[:,4]+self.demogstates[:,13]
             self.stats_all = np.sum(self.demogstates,1)-self.demogstates[:,15] # tila 15 = kuollut
+            if self.demogstates.shape[1] > self.ABROAD: # tila 18 = ulkomailla, ei Suomen väestöä
+                self.stats_all -= self.demogstates[:,self.ABROAD]
 
         if returns:
             return self.stats_employed,self.stats_parttime,self.stats_unemployed
@@ -4523,6 +4728,8 @@ class EpisodeStats():
                 q[self.labels['lapsiperheitä']] = np.sum(np.sum(self.infostats_lapsiperheita,axis=1)*scalex)                
                 q[self.labels['kuolleet 65-70']] = np.sum(emp[self.map_age(65):self.map_age(70),15])
                 q[self.labels['outsider 65-70']] = np.sum(emp[self.map_age(65):self.map_age(70),11])
+                if not grouped:
+                    q.update(self.comp_immigrant_counts(emp,kaikkitilat))
         else: # FIXME
             scalex = np.squeeze(demog2/self.alive*self.timestep)
             q[self.labels['yhteensä']] = np.sum(np.sum(self.empstate[:,:],1)*scalex)
@@ -4965,7 +5172,13 @@ class EpisodeStats():
             self.infostats_irr_tyel_reduced[k] = self.reaalinen_palkkojenkasvu*100+self.comp_annual_irr(self.infostats_npv0[k,0],self.infostats_pop_tyelpremium[:,k],self.infostats_paid_tyel_pension[:,k])
 
     def get_alivemask(self):
-        return self.popempstate==self.env.unwrapped.get_mortstate()
+        '''
+        Maski (aika,henkilö): True = ei Suomessa elossa (kuollut tai v12:ssa ulkomailla, tila 18).
+        '''
+        mask = self.popempstate==self.env.unwrapped.get_mortstate()
+        if self.version==12:
+            mask = mask | (self.popempstate==self.ABROAD)
+        return mask
 
     def get_empstatemask(self,state):
         return self.popempstate != state
