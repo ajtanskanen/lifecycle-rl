@@ -99,8 +99,10 @@ class Lifecycle():
                 'max_retirementage':self.max_retirementage,
                 'ansiopvraha_kesto300': self.ansiopvraha_kesto300,
                 'ansiopvraha_kesto400': self.ansiopvraha_kesto400,
+                'ansiopvraha_kesto500': self.ansiopvraha_kesto500,
                 'ansiopvraha_toe': self.ansiopvraha_toe,
-                'include_pinkslip':self.include_pinkslip,
+                'pinkslip':self.include_pinkslip, # ympäristöjen avain
+                'include_pinkslip':self.include_pinkslip, # säästömallien avain
                 'perustulo': self.perustulo, 
                 'universalcredit': self.universalcredit, 
                 'karenssi_kesto': self.karenssi_kesto,
@@ -182,6 +184,11 @@ class Lifecycle():
         if self.version in self.complexmodels:
             self.min_retirementage=self.env.unwrapped.get_retirementage()
 
+        if self.version==12 and self.show_warnings:
+            ohitetut = sorted(k for k in self.annetut_parametrit if k in self.V12_OHITETUT)
+            if ohitetut:
+                print(f'VAROITUS Lifecycle: v12-ympäristö ei käytä parametreja {ohitetut}; niillä ei ole vaikutusta')
+
         if self.version in self.ptmodels:
             parttime_actions = self.env.unwrapped.setup_parttime_actions()
         else:
@@ -200,12 +207,22 @@ class Lifecycle():
         self.setup_solver(self.library)
         
                                    
+    # Lifecyclen parametrit, joita v12-ympäristön set_parameters ei lue (ks. unemployment_v12_gymnasium.set_parameters)
+    V12_OHITETUT = frozenset({'random_returns','porrasta_putki','porrasta_1askel','porrasta_2askel','porrasta_3askel',
+        'perustulomalli','osittainen_perustulo','perustulo_korvaa_toimeentulotuen','exploration','exploration_ratio',
+        'additional_vat','valtionverotaso','perustulo_asetettava','extra_ppr','startage','investment','wealth',
+        'r_mean','r_std','use_utility','CRRA_eta','preferencenoise','include_preferencenoise','preferencenoise_level'})
+
     def setup_solver(self,use_solver):
         self.runner_sac=False
         self.use_standalone=False
         self.use_sb3=False
         self.use_sb2=False
-        if use_solver==2: # WIP
+        self.use_sbx=False
+        if use_solver==4: # SBX (JAX) PPO; vaatii sbx-rl:n, ks. runner_sbx
+            from .runner_sbx import runner_sbx
+            self.use_sbx=True
+        elif use_solver==2: # WIP
             from .runner_sac import runner_SAC
             self.runner_sac=True
         elif use_solver==3: # does not implement ACKTR, my own there
@@ -231,6 +248,11 @@ class Lifecycle():
                 print("runner standalone")
             self.runner=runner_standalone(self.environment,self.gamma,self.timestep,self.n_time,self.n_pop,
                  self.minimal,self.min_age,self.max_age,self.min_retirementage,self.year,self.episodestats,self.gym_kwargs,self.version,self.processes)
+        elif self.use_sbx:
+            if not self.silent:
+                print("runner SBX")
+            self.runner=runner_sbx(self.environment,self.gamma,self.timestep,self.n_time,self.n_pop,
+                 self.minimal,self.min_age,self.max_age,self.min_retirementage,self.year,self.episodestats,self.gym_kwargs,self.version)
         elif self.use_sb3:
             if not self.silent:
                 print("runner SB3")
@@ -280,6 +302,7 @@ class Lifecycle():
         self.perustulomalli=None
         self.ansiopvraha_kesto300=None
         self.ansiopvraha_kesto400=None
+        self.ansiopvraha_kesto500=None
         self.include_putki=None
         self.ansiopvraha_toe=None
         self.environment=None #'unemployment-v0'
@@ -309,6 +332,7 @@ class Lifecycle():
         self.startage=self.min_age
         self.use_sigma_reduction=True
         self.silent=False
+        self.show_warnings=False # True: tulostetaan varoitukset ohitetuista parametreista
         self.exploration=False
         self.exploration_ratio=0.10
         self.randomness=True
@@ -334,6 +358,8 @@ class Lifecycle():
         else:
             kwarg=kwargs
 
+        tuntemattomat = []
+        self.annetut_parametrit = {}
         for key, value in kwarg.items():
             if key=='profile':
                 if value is not None:
@@ -432,9 +458,12 @@ class Lifecycle():
             elif key=='plotdebug':
                 if value is not None:
                     self.plotdebug=value
-            elif key=='pinkslip':
+            elif key in ('pinkslip','include_pinkslip'): # ympäristön avain on 'pinkslip'
                 if value is not None:
-                    self.pinkslip=value
+                    self.include_pinkslip=value
+            elif key=='include_putki':
+                if value is not None:
+                    self.include_putki=value
             elif key=='mortality':
                 if value is not None:
                     self.mortality=value
@@ -471,9 +500,9 @@ class Lifecycle():
             elif key=='porrasta_3askel':
                 if value is not None:
                     self.porrasta_3askel=value
-            elif key=='preferencenoise':
+            elif key in ('preferencenoise','include_preferencenoise'):
                 if value is not None:
-                    self.preferencenoise=value
+                    self.include_preferencenoise=value
             elif key=='preferencenoise_level':
                 if value is not None:
                     self.preferencenoise_level=value
@@ -534,6 +563,9 @@ class Lifecycle():
             elif key=='silent':
                 if value is not None:
                     self.silent=value
+            elif key=='show_warnings':
+                if value is not None:
+                    self.show_warnings=value
             elif key=='year':
                 if value is not None:
                     self.year=value
@@ -543,6 +575,15 @@ class Lifecycle():
             elif key=='ben':
                 if value is not None:
                     self.ben=value
+            elif key in ('kwargs',):
+                pass
+            else:
+                tuntemattomat.append(key)
+            if value is not None:
+                self.annetut_parametrit[key]=value
+
+        if tuntemattomat and self.show_warnings:
+            print(f'VAROITUS Lifecycle: tuntemattomat parametrit ohitetaan: {tuntemattomat}') # warnings on vaimennettu tässä moduulissa
              
     def explain(self):
         '''
@@ -764,7 +805,7 @@ class Lifecycle():
         self.plotstats.compare_against_gender(cc2,cctext=label1,selftext=label2,grayscale=grayscale,to_latex=to_latex)
         
 
-    def run_results(self,steps=100,pop=1_000,rlmodel='acktr',twostage=False,
+    def run_results(self,steps=100,pop=1_000,rlmodel='acktr',
                save='saved/perusmalli',debug=False,simut='simut',results='results/simut_res',
                stats='results/simut_stats',deterministic=True,train=True,predict=True,
                batch=1,cont=False,start_from=None,callback_minsteps=None,
@@ -795,14 +836,14 @@ class Lifecycle():
             if cont:
                 self.train_protocol(rlmodel=rlmodel,steps=steps,verbose=verbose,
                                   debug=debug,save=save,batch=batch,
-                                  cont=cont,start_from=start_from,twostage=twostage,
+                                  cont=cont,start_from=start_from,
                                   max_grad_norm=max_grad_norm,learning_rate=learning_rate,log_interval=log_interval,
                                   learning_schedule=learning_schedule,vf=vf,arch=arch,gae_lambda=gae_lambda,processes=processes,
                                   entcoef=entcoef,nstep=nstep,normalize_advantage=normalize_advantage,head_mask=head_mask,n_cpu=n_cpu,device=device)
             else:
                 self.train_protocol(rlmodel=rlmodel,steps=steps,verbose=verbose,
                                  debug=debug,batch=batch,cont=cont,
-                                 save=save,twostage=twostage,
+                                 save=save,
                                  max_grad_norm=max_grad_norm,learning_rate=learning_rate,log_interval=log_interval,
                                  learning_schedule=learning_schedule,vf=vf,arch=arch,gae_lambda=gae_lambda,processes=processes,
                                  entcoef=entcoef,nstep=nstep,normalize_advantage=normalize_advantage,head_mask=head_mask,n_cpu=n_cpu,device=device)
@@ -812,33 +853,27 @@ class Lifecycle():
                           debug=debug,deterministic=deterministic,results=results,arch=arch,processes=processes)
           
     def train_protocol(self,steps=2_000_000,rlmodel='acktr',
-               debug=False,batch=1,cont=False,twostage=False,log_interval=10,
+               debug=False,batch=1,cont=False,log_interval=10,
                start_from=None,save='best3',verbose=1,max_grad_norm=None,
                learning_rate=0.25,learning_schedule='linear',vf=None,arch=None,gae_lambda=None,processes=None,
                entcoef=None,nstep=None,normalize_advantage=None,head_mask=False,n_cpu=None,device=None):
         '''
-        run_protocol
+        train_protocol
 
-        train RL model in two steps:
-        1. train with a short batch, not saving the best model
-        2. train with a long batch, save the best model during the training
+        Opettaa mallin (cont=True: jatkaa mallista start_from) ja tallentaa sen nimelle save,
+        jota predict_protocol simuloi.
         '''
         
         # device välitetään vain asetettuna: muiden kirjastojen runnerit eivät tunne sitä
         device_kwargs={} if device is None else {'device':device}
 
-        if twostage:
-            tmpname='tmp/simut_100'
-        else:
-            tmpname=save
-            
         if cont:
-            self.runner.train(steps=steps,cont=cont,rlmodel=rlmodel,save=tmpname,batch=batch,debug=debug,
+            self.runner.train(steps=steps,cont=cont,rlmodel=rlmodel,save=save,batch=batch,debug=debug,
                         start_from=start_from,use_callback=False,use_vecmonitor=False,
                         log_interval=log_interval,verbose=1,vf=vf,arch=arch,gae_lambda=gae_lambda,
                         max_grad_norm=max_grad_norm,learning_rate=learning_rate,learning_schedule=learning_schedule,processes=processes,entcoef=entcoef,nstep=nstep,normalize_advantage=normalize_advantage,head_mask=head_mask,n_cpu=n_cpu,**device_kwargs)
         else:
-            self.runner.train(steps=steps,cont=False,rlmodel=rlmodel,save=tmpname,batch=batch,debug=debug,vf=vf,arch=arch,
+            self.runner.train(steps=steps,cont=False,rlmodel=rlmodel,save=save,batch=batch,debug=debug,vf=vf,arch=arch,
                         use_callback=False,use_vecmonitor=False,log_interval=log_interval,verbose=1,gae_lambda=gae_lambda,
                         max_grad_norm=max_grad_norm,learning_rate=learning_rate,learning_schedule=learning_schedule,processes=processes,entcoef=entcoef,nstep=nstep,normalize_advantage=normalize_advantage,head_mask=head_mask,n_cpu=n_cpu,**device_kwargs)
 
@@ -868,7 +903,7 @@ class Lifecycle():
     def run_distrib(self,n=5,steps=100,pop=1_000,rlmodel='acktr',
                save='saved/distrib_base_',debug=False,simut='simut',results='results/distrib_',
                deterministic=True,train=True,predict=True,batch=1,cont=False,
-               start_from=None,twostage=False,callback_minsteps=None,
+               start_from=None,callback_minsteps=None,
                stats_results='results/distrib_stats',startn=None,verbose=1,
                learning_rate=0.25,learning_schedule='linear',log_interval=100,entcoef=None,nstep=None,normalize_advantage=None,head_mask=False,n_cpu=None):
    
@@ -891,7 +926,7 @@ class Lifecycle():
             print('computing {}'.format(num))
         
             self.run_results(steps=steps,pop=pop,rlmodel=rlmodel,
-               twostage=twostage,save=bestname2,debug=debug,simut=simut,results=results2,
+               save=bestname2,debug=debug,simut=simut,results=results2,
                deterministic=deterministic,train=train,predict=predict,
                batch=batch,cont=cont,start_from=start_from,
                callback_minsteps=callback_minsteps,verbose=verbose,learning_rate=learning_rate,

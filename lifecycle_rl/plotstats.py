@@ -586,6 +586,7 @@ class PlotStats():
         print_html('<h2>Simulation stats</h2>')
         print('Simulated individuals',self.episodestats.n_pop)
         print('Simulated on',self.episodestats.date_time)
+        print('Ajo:',self.episodestats.run_info_text())
 
 
     def plot_results(self,grayscale = False,figname = None,palette_EK = True):
@@ -627,6 +628,7 @@ class PlotStats():
         print_html('<h2>Simulation stats</h2>')
         print('Simulated individuals',self.episodestats.n_pop)
         print('Simulated on',self.episodestats.date_time)
+        print('Ajo:',self.episodestats.run_info_text())
         self.print_migration()
 
         print_html('<h2>Tilastot</h2>')
@@ -665,7 +667,8 @@ class PlotStats():
 
         print_html('<h2>Työssä</h2>')
         self.plot_emp(figname = figname,palette_EK = palette_EK)
-        self.plot_emp_by_background(figname = figname,palette_EK = palette_EK)
+        if self.episodestats.save_pop: # taustan mukaan eriteltynä tarvitaan henkilötason tiedot
+            self.plot_emp_by_background(figname = figname,palette_EK = palette_EK)
         if self.version in self.complex_models:
             # pareittain: sukupuolittain | ryhmittäin, sinkut ja parit | sukupuolittain
             self.plot_pair(lambda ax: self.plot_gender_emp(ax = ax),lambda ax: self.plot_group_emp(ax = ax),
@@ -731,7 +734,7 @@ class PlotStats():
             self.plot_outsider()        
             self.plot_group_student()
             ps = self.episodestats.comp_palkkatulo_emp()
-            for k in range(self.n_employment):
+            for k in range(len(ps)): # ladatun tiedoston tilamäärä
                 if ps[k] > 0:
                     print(f'Tilassa {self.state_name(k)} palkkasumma on {ps[k]:,.2f} e')
             print('Muissa tiloissa palkkasumma on 0 e')
@@ -769,6 +772,14 @@ class PlotStats():
 
         print_html('<h2>Kuolleet</h2>')
         self.plot_mort()
+
+        maahanmuutto = np.any(getattr(self.episodestats,'popimmigrant',np.zeros(1)) > 0)
+        maastamuutto = getattr(self.episodestats,'ABROAD',None) is not None and np.any(getattr(self.episodestats,'stat_abroad',np.zeros(1)) > 0)
+        if maahanmuutto or maastamuutto:
+            print_html('<h2>Muuttoliike</h2>')
+            self.plot_foreign_background(figname = None if figname is None else figname+'ulkomaalaistaustaiset')
+            if maastamuutto:
+                self.plot_migration(figname = None if figname is None else figname+'muuttoliike')
 
         if self.version in self.complex_models:
             print_html('<h2>Verot</h2>')
@@ -901,9 +912,16 @@ class PlotStats():
         self.plot_compare_disab_menetys()
         w1,wplt = self.episodestats.comp_potential_palkkasumma(grouped = True,full = True,include_kela = True)
         wplt2 = wplt.copy()
-        for k in range(15):
+        n_tilat = wplt.shape[1]
+        tyotilat = [1,8,9,10]
+        tyon_ulkopuoliset = [k for k in range(n_tilat) if k not in tyotilat+[15,self.episodestats.ABROAD]] # ei kuolleita eikä ulkomailla asuvia
+        def vain(ar,pidettavat): # nollaa muut kuin pidettävät tilat
+            ar[:,[k for k in range(n_tilat) if k not in pidettavat]] = 0
+        for k in range(n_tilat):
+            if k in (15,self.episodestats.ABROAD):
+                continue
             w2 = 2.1*w1[k] # kerroin 2,1 muuttaa palkan työpanoksen arvoksi
-            if k in [0,2,3,4,5,6,7,11,12,13,14,16]:
+            if k in tyon_ulkopuoliset:
                 print(f'Tilaan {self.state_name(k)} menetetty palkkasumma {w1[k]:,.2f} ja työpanoksen arvo {w2:,.2f}')
             else:
                 print(f'Tilan {self.state_name(k)} palkkasumma {w1[k]:,.2f} ja työpanoksen arvo {w2:,.2f}')
@@ -912,21 +930,21 @@ class PlotStats():
         w2 = 2.1*dw1 # kerroin 2,1 muuttaa palkan työpanoksen arvoksi
         print(f'Tilaan Disab menetetty tulevan ajan palkkasumma {dw1:,.2f} ja työpanoksen arvo {w2:,.2f}')
 
-        ps = np.sum(w1[[1,8,9,10]])
+        ps = np.sum(w1[tyotilat])
         tpa = 2.1*ps
-        nops = np.sum(w1[[0,2,3,4,5,6,7,11,12,13,14,16]])
+        nops = np.sum(w1[tyon_ulkopuoliset])
         notpa = 2.1*nops
         print(f'Palkkasumma {ps:,.2f} ja työpanoksen arvo {tpa:,.2f}')
         print(f'Menetetty palkkasumma {nops:,.2f} ja työpanoksen arvo {notpa:,.2f}')
-        wplt[:,[1,8,9,10]] = 0
+        vain(wplt,tyon_ulkopuoliset)
         self.plot_states(wplt,ylabel = self.labels['Menetetty palkkasumma'],stack = True,ymaxlim = np.max(np.sum(wplt,axis = 1)))
         wplt = wplt/np.sum(wplt,axis = 1,keepdims = True)*100
         self.plot_states(wplt,ylabel = self.labels['Menetetty palkkasumma %'],stack = True)
-        wplt[:,[0,2,4,5,6,7,11,12,13,16]] = 0
+        vain(wplt,[3,14,17]) # työkyvyttömyys ja sairauspäiväraha (myös ilman työsuhdetta)
         self.plot_states(wplt,ylabel = self.labels['Menetetty palkkasumma %'],stack = True,ymaxlim = np.max(np.nansum(wplt,axis = 1)))
         wplt = wplt/np.sum(wplt,axis = 1,keepdims = True)*100
         self.plot_states(wplt,ylabel = self.labels['Menetetty palkkasumma %'],stack = True)
-        wplt2[:,[1,2,3,5,6,7,8,9,10,11,12,14,16]] = 0
+        vain(wplt2,[0,4,13]) # työttömyys
         self.plot_states(wplt2,ylabel = self.labels['Menetetty palkkasumma'],stack = True,ymaxlim = np.max(np.nansum(wplt2,axis = 1)))
         wplt2 = wplt2/np.sum(wplt2,axis = 1,keepdims = True)*100
         self.plot_states(wplt2,ylabel = self.labels['Menetetty palkkasumma %'],stack = True)
@@ -979,7 +997,7 @@ class PlotStats():
         if hasattr(e,'comp_immigrant_share') and np.any(getattr(e,'popimmigrant',np.zeros(1)) > 0):
             _,_,osuus = e.comp_immigrant_share(18,64)
             print('Ulkomailla syntyneitä {:.1f} % Suomessa asuvista 18-64-vuotiaista (2024: 13.2 %)'.format(100*osuus))
-            q_ulk = e.comp_immigrant_counts(e.scale_by_sex(e.gempstate[:,:,:],axis=2),[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,16])
+            q_ulk = e.comp_immigrant_counts(e.scale_by_sex(e.gempstate[:,:,:],axis=2),e.resident_states())
             if q_ulk:
                 kaikki,tyoikaiset = q_ulk.values()
                 print('Ulkomaalaistaustaisia mallissa {:,.0f} henkeä, joista 18-64-vuotiaita {:,.0f} (2024: noin {:,.0f})'.format(
@@ -1000,8 +1018,151 @@ class PlotStats():
             print('Ulkomaille maksettu työeläke {:,.0f} milj. e/v, siitä verot {:,.0f} milj. e/v (vakaa tila)'.format(
                 q['tyoelake_ulkomaille_e_v']/1e6,q['verot_ulkomaille_e_v']/1e6))
 
+    def comp_foreign_background_by_age(self) -> dict:
+        '''
+        Suomessa asuvat ulkomaalaistaustaiset (popimmigrant) ikävuosittain väestötasolle skaalattuna sekä havainto 2024.
+        Malli: kunkin aika-askeleen Suomessa asuvien määrä (scale_by_sex, tilat resident_states) jaetaan
+        ulkomaalaistaustaisiin väestötaulukon (popempstate) osuuden mukaan, ja askeleet summataan ikävuosittain
+        (kuten comp_immigrant_counts). Havainto: ulkomailla syntyneiden osuus 2024 (Rates.get_foreign_background_share_v12,
+        iät 18-64) kertaa väestö (empstats.get_demog). Palauttaa iät, lukumäärät ja osuudet; tyhjä ilman taustatietoa.
+        '''
+        e = self.episodestats
+        imm_pop = getattr(e,'popimmigrant',None)
+        if not e.save_pop or imm_pop is None or not np.any(imm_pop > 0):
+            return {}
+        pop = e.popempstate
+        resident = (pop != 15) & (pop != e.ABROAD)
+        n_res = resident.sum(axis = 1).astype(float)
+        n_imm = (resident & (imm_pop[None,:pop.shape[1]] > 0)).sum(axis = 1).astype(float)
+        asukkaita = np.sum(e.scale_by_sex(e.gempstate,axis = 2)[:,e.resident_states()],axis = 1)
+        n = min(len(n_res),len(asukkaita))
+        x = self.min_age+np.arange(n)*self.timestep
+        ika = np.floor(x-self.min_age+1e-6).astype(int)
+        n_ika = ika.max()+1
+        res = np.bincount(ika,weights = asukkaita[:n],minlength = n_ika)
+        ulk = np.bincount(ika,weights = (n_imm/np.maximum(1.0,n_res))[:n]*asukkaita[:n],minlength = n_ika)
+        out = {'ages': self.min_age+np.arange(n_ika),'count': ulk,'share': ulk/np.maximum(1.0,res)}
+        rates = getattr(getattr(self.env,'unwrapped',self.env),'rates',None)
+        if rates is not None and hasattr(rates,'get_foreign_background_share_v12'):
+            fb = np.asarray(rates.get_foreign_background_share_v12(),dtype = float) # iät 18..
+            demog = np.squeeze(e.empstats.get_demog()).astype(float)[:n]
+            pop_y = np.bincount(ika,weights = demog*self.timestep,minlength = n_ika) # väestö ikävuosittain
+            a0 = int(self.min_age)
+            m = min(len(fb),n_ika)
+            out['data_ages'] = np.arange(a0,a0+m)
+            out['data_share'] = fb[:m]
+            out['data_count'] = fb[:m]*pop_y[:m]
+        return out
+
+    def plot_foreign_background(self,figname = None):
+        '''
+        Suomessa asuvat ulkomaalaistaustaiset iän mukaan: lukumäärä ikävuosittain (vasen) ja osuus Suomessa asuvista
+        (oikea); malli yhtenäinen viiva, havainto 2024 (ulkomailla syntyneet, 18-64 v) katkoviiva.
+        '''
+        q = self.comp_foreign_background_by_age()
+        if not q:
+            return
+        a = q['ages']
+        tyoik = (a >= 18) & (a <= 64)
+        malli = np.sum(q['count'][tyoik])
+        t_left = 'Ulkomaalaistaustaiset Suomessa, 18-64 v: malli {:,.0f}'.format(malli)
+        if 'data_count' in q:
+            t_left += ', havainto {:,.0f}'.format(np.sum(q['data_count']))
+        t_left = t_left.replace(',',' ')
+
+        def left(ax):
+            ax.plot(a,q['count']/1000,label = 'malli')
+            if 'data_count' in q:
+                ax.plot(q['data_ages'],q['data_count']/1000,'--',label = 'havainto 2024')
+            ax.set_xlabel(self.labels['age'])
+            ax.set_ylabel('tuhatta henkeä ikävuodessa')
+            ax.legend()
+
+        def right(ax):
+            ax.plot(a,100*q['share'],label = 'malli')
+            if 'data_share' in q:
+                ax.plot(q['data_ages'],100*q['data_share'],'--',label = 'havainto 2024')
+            ax.set_xlabel(self.labels['age'])
+            ax.set_ylabel('osuus Suomessa asuvista [%]')
+            ax.legend()
+
+        self.plot_pair(left,right,titles = (t_left,'Ulkomaalaistaustaisten osuus Suomessa asuvista'),figname = figname)
+
+    def plot_migration(self,figname = None):
+        '''
+        Ulkomailla asuvat ja muuttoliike iän mukaan (v12, muuttoliike päällä).
+        Vasen: ulkomailla asuvien osuus elossa olevista (Suomessa tai ulkomailla; maahanmuuttajat vasta saapumisen
+        jälkeen), väestötaulukosta myös kanta- ja ulkomaalaistaustaisille erikseen.
+        Oikea: maahan-, maasta- ja paluumuutto sekä nettomuutto henkeä/v ikävuotta kohden väestötasolle skaalattuna
+        (skaalaus kuten comp_migration: paino demog/alive).
+        '''
+        e = self.episodestats
+        abroad_state = getattr(e,'ABROAD',None)
+        if abroad_state is None or not hasattr(e,'stat_abroad'):
+            return
+        stats = [np.squeeze(getattr(e,k)).astype(float) for k in ('stat_abroad','stat_immigrated','stat_emigrated','stat_returned')]
+        if not any(np.any(s > 0) for s in stats):
+            return
+        ab,imm,emig,ret = stats
+        x = np.linspace(self.min_age,self.max_age,self.n_time)
+        alive = np.squeeze(e.alive).astype(float)
+
+        def left(ax):
+            ax.plot(x[1:],(100*ab/np.maximum(1,alive+ab))[1:],label = 'kaikki')
+            if e.save_pop and np.any(getattr(e,'popimmigrant',np.zeros(1)) > 0):
+                emp = e.popempstate
+                elossa = emp != 15 # ennen saapumista rivit ovat 15
+                ulk = e.popimmigrant[None,:emp.shape[1]] > 0
+                for mask,lab in ((~ulk,'kantaväestö'),(ulk,'ulkomaalaistaustaiset')):
+                    n = np.sum(elossa & mask,axis = 1)
+                    ax.plot(x[1:],(100*np.sum((emp == abroad_state) & mask,axis = 1)/np.maximum(1,n))[1:],label = lab)
+            ax.set_xlabel(self.labels['age'])
+            ax.set_ylabel('ulkomailla, % elossa olevista')
+            ax.legend()
+
+        # virrat ikävuosittain väestötasolle: henkeä/v kustakin ikävuodesta
+        scalex = np.squeeze(e.get_scalex())
+        scalex[0] = scalex[1]
+        ika = np.floor(x-self.min_age+1e-6).astype(int)
+        n_ika = ika.max()+1
+        yearly = lambda s: np.bincount(ika,weights = s*scalex,minlength = n_ika)/1000
+        xa = self.min_age+np.arange(n_ika)+0.5
+        q = e.comp_migration() if hasattr(e,'comp_migration') else None
+
+        def right(ax):
+            yi,ye,yr = yearly(imm),yearly(emig),yearly(ret)
+            ax.plot(xa,yi,label = 'maahanmuutto')
+            ax.plot(xa,ye,label = 'maastamuutto')
+            ax.plot(xa,yr,label = 'paluumuutto')
+            ax.plot(xa,yi+yr-ye,'k--',label = 'nettomuutto')
+            ax.axhline(0,color = 'gray',lw = 0.5)
+            ax.set_xlabel(self.labels['age'])
+            ax.set_ylabel('tuhatta henkeä/v ikävuotta kohden')
+            ax.legend()
+
+        t_right = 'Muuttoliike'
+        if q is not None:
+            t_right = 'Muuttoliike: maahan {:,.0f}, maasta {:,.0f}, paluu {:,.0f} henkeä/v'.format(
+                q['maahanmuuttajia_v'],q['maastamuuttajia_v'],q['paluumuuttajia_v']).replace(',',' ')
+        t_left = 'Ulkomailla asuvat'
+        if q is not None:
+            t_left += ': {:,.0f} henkeä'.format(q['ulkomailla_henkea']).replace(',',' ')
+        self.plot_pair(left,right,titles = (t_left,t_right),figname = figname)
+
+    def state_ratio_diff(self,cc2) -> np.ndarray:
+        '''
+        Tilaosuuksien ero (osuuksina, ei %) tähän ajoon verrattuna ajoon cc2. Kapeampi tilataulukko täydennetään nollilla,
+        jotta eri tilamäärillä tallennettuja tuloksia (esim. v12 ennen ja jälkeen tilan 19) voi verrata.
+        '''
+        e1,e2 = self.episodestats,cc2.episodestats
+        n = max(e1.empstate.shape[1],e2.empstate.shape[1])
+        def osuus(e):
+            r = e.empstate/e.alive
+            return np.pad(r,((0,0),(0,n-r.shape[1])))
+        return osuus(e1)-osuus(e2)
+
     def state_name(self,k):
-        '''Tilan k nimi tulosteisiin (v12: 16 = äitiysvapaa ilman työsuhdetta, 17 = sv-päiväraha ilman työsuhdetta, 18 = ulkomailla).'''
+        '''Tilan k nimi tulosteisiin (v12: 16 = äitiysvapaa ilman työsuhdetta, 17 = sv-päiväraha ilman työsuhdetta, 18 = ulkomailla, 19 = isyysvapaa ilman työsuhdetta).'''
         names = {0:'työtön, ansiosidonnainen',1:'kokoaikatyö',2:'vanhuuseläke',3:'työkyvyttömyyseläke',4:'työttömyysputki, lisäpäivät',
                  5:'äitiysvapaa',6:'isyysvapaa',7:'kotihoidontuki',8:'ve+osatyö',9:'ve+kokoaikatyö',10:'osatyö',11:'työvoiman ulkopuolella',
                  12:'opiskelija',13:'työmarkkinatuki',14:'sairauspäiväraha',15:'kuollut'}
@@ -1015,6 +1176,9 @@ class PlotStats():
             names[17] = 'sairauspäiväraha, ei työsuhdetta'
         if getattr(e,'n_states',0) > 18 and getattr(e,'version',0) == 12:
             names[18] = 'ulkomailla'
+        if getattr(e,'fatherleave_nonwork_state',None) == 19:
+            names[6] = 'isyysvapaa, työsuhde'
+            names[19] = 'isyysvapaa, ei työsuhdetta'
         return f'{k} ({names[k]})' if k in names else str(k)
 
     def map_age(self,age,start_zero = False):
@@ -1044,13 +1208,15 @@ class PlotStats():
         plt.show()
         
     def plot_alive(self):
-        alive = self.episodestats.alive/self.episodestats.n_pop
+        '''
+        Elossa olevien osuus 18-vuotiaasta (kuolemanvaaroista, ks. comp_cum_mortality; ulkomailla asuvat ja myöhemmin
+        saapuvat eivät ole kuolleita).
+        '''
         fig,ax = plt.subplots()
         ax.set_xlabel(self.labels['age'])
         ax.set_ylabel('Alive [%]')
-        nn_time = int(np.ceil((self.max_age-self.min_age)*self.inv_timestep))+1
-        x = np.linspace(self.min_age,self.max_age,nn_time)
-        ax.plot(x[1:],alive[1:]*100)
+        x = np.linspace(self.min_age,self.max_age,self.n_time)
+        ax.plot(x[1:],(100-self.comp_cum_mortality(list(range(self.n_groups))))[1:])
         plt.show()
         
     def plot_pension_time_level(self,ax = None):
@@ -1999,15 +2165,16 @@ class PlotStats():
         e = self.episodestats
         x = np.linspace(self.min_age,self.max_age,self.n_time)
         ml = e.motherleave_states
+        fl = getattr(e,'fatherleave_states',[6]) # isyysvapaa työsuhteesta (6) ja ilman (19)
         def osuus(tilat_sum,gs):
             return 100*np.sum(tilat_sum[:,gs],1,keepdims = True)/np.sum(e.galive[:,gs],1,keepdims = True)
         naiset,miehet = slice(3,6),slice(0,3)
-        vv_g = np.sum(e.gempstate[:,ml,:],axis = 1)+e.gempstate[:,6,:]+e.gempstate[:,7,:] # vanhempainvapaat + kht
-        aiti_g = np.sum(e.gempstate[:,ml,:],axis = 1)+e.gempstate[:,6,:]
+        vv_g = np.sum(e.gempstate[:,ml,:],axis = 1)+np.sum(e.gempstate[:,fl,:],axis = 1)+e.gempstate[:,7,:] # vanhempainvapaat + kht
+        aiti_g = np.sum(e.gempstate[:,ml,:],axis = 1)+np.sum(e.gempstate[:,fl,:],axis = 1)
 
         fig,axs = plt.subplots(1,2,figsize = (14,5))
         ax = axs[0]
-        ax.plot(x,100*(np.sum(e.empstate[:,ml],axis = 1)+e.empstate[:,6]+e.empstate[:,7])/e.alive[:,0],label = 'vanhempainvapailla, kaikki')
+        ax.plot(x,100*(np.sum(e.empstate[:,ml],axis = 1)+np.sum(e.empstate[:,fl],axis = 1)+e.empstate[:,7])/e.alive[:,0],label = 'vanhempainvapailla, kaikki')
         ax.plot(x,osuus(vv_g,naiset),label = 'vanhempainvapailla, naiset')
         ax.plot(x,osuus(vv_g,miehet),label = 'vanhempainvapailla, miehet')
         ax.set_title('Vanhempainvapailla (sis. kht)')
@@ -2313,25 +2480,7 @@ class PlotStats():
                        figname = None if figname is None else figname+'_stack_vv_kv')
 
     def group_taxes(self,ratios):
-        if len(ratios.shape)>1:
-            vv_osuus = np.zeros((ratios.shape[0],5))
-            vv_osuus[:,0] = ratios[:,0]+ratios[:,4]+ratios[:,5]+ratios[:,6]+\
-                          ratios[:,7]+ratios[:,11]+\
-                          ratios[:,12]+ratios[:,13]+ratios[:,16]+\
-                          np.sum(ratios[:,[k for k in (14,17) if k < ratios.shape[1]]],axis = 1) # sv-päiväraha
-            vv_osuus[:,1] = ratios[:,1]+ratios[:,10]
-            vv_osuus[:,2] = ratios[:,2]+ratios[:,3]+ratios[:,8]+ratios[:,9]
-            vv_osuus[:,3] = ratios[:,1]+ratios[:,10]+ratios[:,8]+ratios[:,9]
-        else:
-            vv_osuus = np.zeros((4))
-            vv_osuus[0] = ratios[0]+ratios[4]+ratios[5]+ratios[6]+\
-                          ratios[7]+ratios[11]+\
-                          ratios[12]+ratios[13]+ratios[16]+\
-                          sum(ratios[k] for k in (14,17) if k < ratios.shape[0]) # sv-päiväraha
-            vv_osuus[1] = ratios[1]+ratios[10]
-            vv_osuus[2] = ratios[2]+ratios[3]+ratios[8]+ratios[9]
-            vv_osuus[3] = ratios[1]+ratios[10]+ratios[8]+ratios[9]
-        return vv_osuus
+        return self.episodestats.group_taxes(ratios) # yksi määrittely episodestatsissa
 
 
     def v2_states(self,x):
@@ -2340,7 +2489,8 @@ class PlotStats():
           'VE+OA {:.2f}\nVE+kokoaika {:.2f}\nOsa-aikatyö {:.2f}\nTyövoiman ulkopuolella {:.2f}\n'.format(x[8],x[9],x[10],x[11])+\
           'Opiskelija/Armeija {:.2f}\nTM-tuki {:.2f}\n'.format(sum(x[k] for k in self.episodestats.student_states),x[13])+\
           ('Äitiysvapaalla ilman työsuhdetta {:.2f}\n'.format(x[16]) if self.episodestats.motherleave_nonwork_state is not None else '')+\
-          ('Sairauspäivärahalla, työsuhde {:.2f}\nSairauspäivärahalla ilman työsuhdetta {:.2f}\n'.format(x[14],x[17]) if self.episodestats.sickleave_nonwork_state is not None else '')
+          ('Sairauspäivärahalla, työsuhde {:.2f}\nSairauspäivärahalla ilman työsuhdetta {:.2f}\n'.format(x[14],x[17]) if self.episodestats.sickleave_nonwork_state is not None else '')+\
+          ('Isyysvapaalla ilman työsuhdetta {:.2f}\n'.format(x[19]) if getattr(self.episodestats,'fatherleave_nonwork_state',None) is not None else '')
 
     def v2_groupstates(self,xx):
         x = self.group_taxes(xx)
@@ -2697,10 +2847,10 @@ class PlotStats():
                 self.plot_states(empstate_ratio,ylabel = self.labels['osuus tilassa x'].format(genderlabel),start_from = 60,stack = True)                
 
     def plot_parents_in_work(self,ax = None):
-        '''Äitiysvapaalla työsuhteesta (tila 5) ja isyysvapaalla (6) olevien osuus iän mukaan.'''
+        '''Äitiysvapaalla (tila 5) ja isyysvapaalla (6) työsuhteesta olevien osuus iän mukaan.'''
         empstate_ratio = 100*self.episodestats.empstate/self.episodestats.alive
         self.plot_y(empstate_ratio[:,5],label = 'äitiysvapaa, työsuhde (5)',show_legend = True,
-            ylabel = self.labels['ratio'],y2 = empstate_ratio[:,6],label2 = 'isyysvapaa (6)',ax = ax)
+            ylabel = self.labels['ratio'],y2 = empstate_ratio[:,6],label2 = 'isyysvapaa, työsuhde (6)',ax = ax)
 
     def plot_spouses(self,figname = None):
         '''Puolisoiden osuus | parisuhteessa ryhmittäin (vaatii save_pop) kahden paneelin kuviona.'''
@@ -3495,6 +3645,8 @@ class PlotStats():
             mlnw = getattr(self.episodestats,'motherleave_nonwork_state',None)
             ura_mother_nw = statistic[:,mlnw] if mlnw is not None and statistic.shape[1]>mlnw else None # äitiysvapaa ilman työsuhdetta
             ura_dad = statistic[:,6]
+            flnw = getattr(self.episodestats,'fatherleave_nonwork_state',None)
+            ura_dad_nw = statistic[:,flnw].copy() if flnw is not None and statistic.shape[1]>flnw else 0*ura_dad # isyysvapaa ilman työsuhdetta
             ura_kht = statistic[:,7]
             ura_vetyo = statistic[:,9]
             ura_veosatyo = statistic[:,8]
@@ -3523,6 +3675,7 @@ class PlotStats():
                 if ura_mother_nw is not None:
                     ura_mother_nw /= scale
                 ura_dad /= scale
+                ura_dad_nw /= scale
                 ura_kht /= scale
                 ura_vetyo /= scale
                 ura_veosatyo /= scale
@@ -3537,7 +3690,10 @@ class PlotStats():
 
         # työvoima: työlliset (ml. äitiysvapaa työsuhteesta 5, isyysvapaa 6 ja sairauspäiväraha työsuhteesta 14) ja työttömät;
         # äitiysvapaa (16) ja sairauspäiväraha (17) ilman työsuhdetta eivät kuulu työvoimaan (vrt. episodestats.comp_workforce)
+        # isyysvapaa ilman työsuhdetta (19) ei kuulu työvoimaan; kuvissa isyysvapaa on kaikki isyysvapaalla olevat (ura_dad_all)
         ura_tyovoima = ura_sv_tyosuhde+ura_osatyo+ura_mother+ura_dad+ura_vetyo+ura_emp+ura_veosatyo+ura_pipe+ura_tyomarkkinatuki+ura_unemp
+        if self.version in self.complex_models:
+            ura_dad_all = ura_dad+ura_dad_nw
 
         if no_ve:
             ura_ret[-2:-1] = None
@@ -3559,10 +3715,10 @@ class PlotStats():
             if parent:
                 if self.version in self.complex_models:
                     if ura_mother_nw is not None:
-                        ax.stackplot(x,ura_mother,ura_mother_nw,ura_dad,ura_kht,
+                        ax.stackplot(x,ura_mother,ura_mother_nw,ura_dad_all,ura_kht,
                             labels = (self.labels['äitiysvapaa'],self.labels['äitiysvapaa ei työsuhdetta'],self.labels['isyysvapaa'],self.labels['khtuki']), colors = pal)
                     else:
-                        ax.stackplot(x,ura_mother,ura_dad,ura_kht,
+                        ax.stackplot(x,ura_mother,ura_dad_all,ura_kht,
                             labels = (self.labels['äitiysvapaa'],self.labels['isyysvapaa'],self.labels['khtuki']), colors = pal)
             elif unemp:
                 if self.version in self.complex_models:
@@ -3583,7 +3739,7 @@ class PlotStats():
                     ax.stackplot(x,ura_unemp,labels = (self.labels['tyött']), colors = pal)
             else:
                 if self.version in self.complex_models:
-                    sarjat = [ura_emp,ura_osatyo,ura_vetyo,ura_veosatyo,ura_unemp,ura_tyomarkkinatuki,ura_pipe,ura_svpaiva,ura_mother,ura_dad,ura_ret,ura_disab,ura_kht,ura_student,ura_outsider]
+                    sarjat = [ura_emp,ura_osatyo,ura_vetyo,ura_veosatyo,ura_unemp,ura_tyomarkkinatuki,ura_pipe,ura_svpaiva,ura_mother,ura_dad_all,ura_ret,ura_disab,ura_kht,ura_student,ura_outsider]
                     nimet = [self.labels['työssä'],self.labels['osatyö'],self.labels['ve+työ'],self.labels['ve+osatyö'],
                                   self.labels['työtön'],self.labels['tm-tuki'],self.labels['työttömyysputki'],self.labels['svpaivaraha'],
                                   self.labels['äitiysvapaa'],self.labels['isyysvapaa'],
@@ -3613,7 +3769,7 @@ class PlotStats():
                     ax.plot(x,ura_mother,label = self.labels['äitiysvapaa'])
                     if ura_mother_nw is not None:
                         ax.plot(x,ura_mother_nw,label = self.labels['äitiysvapaa ei työsuhdetta'])
-                    ax.plot(x,ura_dad,label = self.labels['isyysvapaa'])
+                    ax.plot(x,ura_dad_all,label = self.labels['isyysvapaa'])
                     ax.plot(x,ura_kht,label = self.labels['khtuki'])
             elif unemp:
                 ax.plot(x,ura_unemp,label = self.labels['tyött'])
@@ -3662,7 +3818,7 @@ class PlotStats():
                     ax.plot(x,ura_mother,label = self.labels['äitiysvapaa'])
                     if ura_mother_nw is not None:
                         ax.plot(x,ura_mother_nw,label = self.labels['äitiysvapaa ei työsuhdetta'])
-                    ax.plot(x,ura_dad,label = self.labels['isyysvapaa'])
+                    ax.plot(x,ura_dad_all,label = self.labels['isyysvapaa'])
                     ax.plot(x,ura_kht,label = self.labels['khtuki'])
                     ax.plot(x,ura_vetyo,label = self.labels['ve+kokoaikatyö'])
                     ax.plot(x,ura_veosatyo,label = self.labels['ve+osatyö'])
@@ -3806,7 +3962,7 @@ class PlotStats():
         x = np.linspace(self.min_age,self.max_age,self.n_time)
         with np.errstate(divide = 'ignore',invalid = 'ignore'):
             fig,axs = plt.subplots(1,2,figsize = (14,5))
-            ovex = np.sum(e.infostats_ove_g*np.maximum(1,e.gempstate),axis = 1)/np.maximum(1,np.sum(e.gempstate,axis = 1))
+            ovex = np.sum(e.infostats_ove_g*np.maximum(1,e.gempstate),axis = 1)/np.maximum(1,e.galive) # Suomessa elossa olevista
             self.plot_groups(ovex,start_from = 60,ylabel = 'Oven ottaneet, osuus',ax = axs[0],show_legend = False)
             axs[0].plot(x,np.sum(ove,axis = 1)/e.alive[:,0],'k-',lw = 2,label = 'kaikki')
             axs[0].set_xlim(60,70)
@@ -3875,7 +4031,7 @@ class PlotStats():
                   'Työtön (ansio, putki, tmtuki)': [0,4,13],
                   'Vanhuuseläke (ml. työ)': [2,8,9],
                   'Työkyvyttömyyseläke': [3],
-                  'Muut (vanhempainvapaa, opiskelu, työvoiman ulkop.)': [5,6,7,11,12,14]+([16,17] if self.episodestats.sickleave_nonwork_state is not None else [])}
+                  'Muut (vanhempainvapaa, opiskelu, työvoiman ulkop.)': [5,6,7,11,12,14]+([16,17] if self.episodestats.sickleave_nonwork_state is not None else [])+([19] if getattr(self.episodestats,'fatherleave_nonwork_state',None) is not None else [])}
 
         fig,axs = plt.subplots(1,2,figsize = (14,5))
         ax = axs[0]
@@ -4053,12 +4209,13 @@ class PlotStats():
         #for k in range(self.episodestats.stat_wage_reduction.shape[1]):
         #    print(f'state {k}',np.mean(self.episodestats.stat_wage_reduction[:,k]),np.mean(cc2.episodestats.stat_wage_reduction[:,k]))
         print('Ages 30-60')
-        for k in range(self.episodestats.stat_wage_reduction.shape[1]):
+        n_yhteiset = min(self.episodestats.stat_wage_reduction.shape[1],cc2.episodestats.stat_wage_reduction.shape[1]) # tilamäärät voivat erota
+        for k in range(n_yhteiset):
             wr1 = np.mean(self.episodestats.stat_wage_reduction[self.map_age(30):self.map_age(60),k])
             wr2 = np.mean(cc2.episodestats.stat_wage_reduction[self.map_age(30):self.map_age(60),k])
             print(f'state {k}',wr1,wr2,wr1-wr2)
 
-        for k in range(self.episodestats.stat_wage_reduction.shape[1]):
+        for k in range(n_yhteiset):
             gen_red = self.episodestats.stat_wage_reduction[:,k]#/self.episodestats.empstate[:,k]
             gen_red2 = cc2.episodestats.stat_wage_reduction[:,k]#/cc2.episodestats.empstate[:,k]
             self.plot_y(gen_red,y2 = gen_red2,ylabel = f'Average wage reduction state {k}',label = label1,label2 = label2,show_legend = True)
@@ -4420,7 +4577,7 @@ class PlotStats():
 
         print('\nOsuudet\n')
         # elossa ikävuonna ika ja valitun sukupuolen henkilöt
-        selected = (self.episodestats.popempstate[self.map_age(ika),:] != mortstate) & ~gendermask.astype(bool).ravel()
+        selected = ~self.episodestats.get_alivemask()[self.map_age(ika),:] & ~gendermask.astype(bool).ravel() # Suomessa elossa
         n_selected = max(1,np.sum(selected))
         arri = (self.episodestats.infostats_pop_paidpension[self.map_age(ika),:]<0.1) & selected
         percent = np.true_divide(np.sum(arri),n_selected)
@@ -4430,11 +4587,9 @@ class PlotStats():
         percent = np.true_divide(count,n_selected)
         print('{}v osuus ei työeläkekarttumaa, ei kuollut {:.2f} %'.format(ika,100*percent))
 
-        count = 1-self.episodestats.alive[self.map_age(ika),0]/self.episodestats.n_pop
-        print('{}v osuus kuolleet {:.2f} % '.format(ika,100*count))
-
-        count = 1-self.episodestats.alive[-1,0]/self.episodestats.n_pop
-        print('Lopussa osuus kuolleet {:.2f} % '.format(100*count))
+        kuolleet = self.comp_cum_mortality(list(range(self.n_groups))) # 18 v jälkeen, ulkomailla asuvat eivät ole kuolleita
+        print('{}v osuus kuolleet {:.2f} % '.format(ika,kuolleet[self.map_age(ika)]))
+        print('Lopussa osuus kuolleet {:.2f} % '.format(kuolleet[-1]))
         
     def plot_one_irrdistrib(self,irr_distrib1,label1 = '1',
                                  irr2 = None,label2 = '2',
@@ -4733,7 +4888,7 @@ class PlotStats():
         else:
             csfont = {}
 
-        diff_emp = self.episodestats.empstate/self.episodestats.alive-cc2.episodestats.empstate/cc2.episodestats.alive
+        diff_emp = self.state_ratio_diff(cc2) # tiedostoissa voi olla eri määrä tilastotiloja (v12: 18-20)
         diff_emp = diff_emp*100
         x = np.linspace(self.min_age,self.max_age,self.n_time)
         real1 = self.episodestats.comp_presentvalue()
@@ -4814,7 +4969,7 @@ class PlotStats():
             plt.savefig(figname+'_no8.'+self.figformat, format = self.figformat)
         plt.show()
 
-        if self.episodestats.save_pop:
+        if self.episodestats.save_pop and cc2.episodestats.save_pop: # molemmissa henkilötason tiedot
             unemp_distrib,emp_distrib,unemp_distrib_bu = self.episodestats.comp_empdistribs(ansiosid = True,tmtuki = True,putki = True,outsider = False)
             tyoll_distrib,tyoll_distrib_bu = self.episodestats.comp_tyollistymisdistribs(ansiosid = True,tmtuki = True,putki = True,outsider = False)
             unemp_distrib2,emp_distrib2,unemp_distrib_bu2 = cc2.episodestats.comp_empdistribs(ansiosid = True,tmtuki = True,putki = True,outsider = False)
@@ -4845,7 +5000,7 @@ class PlotStats():
             self.plot_compare_tyolldistribs(unemp_distrib,tyoll_distrib,unemp_distrib2,tyoll_distrib2,tyollistyneet = False,label1 = label1,label2 = label2)
             self.plot_compare_tyolldistribs(unemp_distrib,tyoll_distrib,unemp_distrib2,tyoll_distrib2,tyollistyneet = True,label1 = label1,label2 = label2)
 
-        if self.episodestats.save_pop:
+        if self.episodestats.save_pop and cc2.episodestats.save_pop: # molemmissa henkilötason tiedot
             print(label2)
             keskikesto = self.episodestats.comp_unemp_durations(return_q = False)
             self.plot_unemp_durdistribs(keskikesto)
@@ -4921,7 +5076,7 @@ class PlotStats():
         lstyle = '--'
         maxt = self.map_age(64)
         #emtr_tilat = set([0,1,4,7,8,9,10,13]) # include 14?
-        emtr_tilat = set([0,1,4,5,6,7,8,9,10,11,12,13,14,16])
+        emtr_tilat = set(self.episodestats.emtr_states())
         
         etla_x_ptr,etla_ptr,etla_x_emtr,etla_emtr = self.empstats.get_emtr()
 
@@ -4948,7 +5103,7 @@ class PlotStats():
         lstyle = '--'
         maxt = self.map_age(64)
         #emtr_tilat = set([0,1,4,7,8,9,10,13]) # include 14?
-        emtr_tilat = set([0,1,4,5,6,7,8,9,10,11,12,13,14,16])
+        emtr_tilat = set(self.episodestats.emtr_states())
         
         etla_x_ptr,etla_ptr,etla_x_emtr,etla_emtr = self.empstats.get_emtr()
 
@@ -5036,7 +5191,7 @@ class PlotStats():
 
     def test_emtr(self):
         maxt = self.map_age(64)
-        emtr_tilat = set([0,1,4,7,8,9,10,13,14,17])
+        emtr_tilat = set(self.episodestats.emtr_states(laaja = False))
     
         for k in emtr_tilat:
             #mask = (self.episodestats.popempstate != k) 
@@ -6321,7 +6476,7 @@ class PlotStats():
         else:
             csfont = {}
 
-        diff_emp = self.episodestats.empstate/self.episodestats.alive-cc2.episodestats.empstate/cc2.episodestats.alive
+        diff_emp = self.state_ratio_diff(cc2) # tiedostoissa voi olla eri määrä tilastotiloja (v12: 18-20)
         diff_emp = diff_emp*100
         x = np.linspace(self.min_age,self.max_age,self.n_time)
         real1 = self.episodestats.comp_presentvalue()
@@ -6335,7 +6490,7 @@ class PlotStats():
 
         self.plot_wage_reduction_compare(cc2,label1=label1,label2=label2)
 
-        if self.episodestats.save_pop:
+        if self.episodestats.save_pop and cc2.episodestats.save_pop: # molemmissa henkilötason tiedot
             rew1 = self.episodestats.comp_total_reward(discounted = True)
             rew2 = cc2.episodestats.comp_total_reward(discounted = True)
             net1,eqnet1 = self.episodestats.comp_total_netincome()
@@ -6550,7 +6705,7 @@ class PlotStats():
             print('- putkeen {:.0f} työllistä ({:.0f} vs {:.0f})'.format((f_unemp_htv1-f_unemp_htv2),f_unemp_htv1,f_unemp_htv2))
             print('epävarmuus työllisyysasteissa {:.4f}%, hajonta {:.4f}%'.format(100*delta,haj1))
 
-        if self.episodestats.save_pop:
+        if self.episodestats.save_pop and cc2.episodestats.save_pop: # molemmissa henkilötason tiedot
             unemp_distrib,emp_distrib,unemp_distrib_bu = self.episodestats.comp_empdistribs(ansiosid = True,tmtuki = True,putki = True,outsider = False)
             tyoll_distrib,tyoll_distrib_bu = self.episodestats.comp_tyollistymisdistribs(ansiosid = True,tmtuki = True,putki = True,outsider = False)
             unemp_distrib2,emp_distrib2,unemp_distrib_bu2 = cc2.episodestats.comp_empdistribs(ansiosid = True,tmtuki = True,putki = True,outsider = False)
@@ -6581,7 +6736,7 @@ class PlotStats():
             self.plot_compare_tyolldistribs(unemp_distrib,tyoll_distrib,unemp_distrib2,tyoll_distrib2,tyollistyneet = False,label1 = label1,label2 = label2)
             self.plot_compare_tyolldistribs(unemp_distrib,tyoll_distrib,unemp_distrib2,tyoll_distrib2,tyollistyneet = True,label1 = label1,label2 = label2)
 
-        if self.episodestats.save_pop:
+        if self.episodestats.save_pop and cc2.episodestats.save_pop: # molemmissa henkilötason tiedot
             print(label2)
             keskikesto = self.episodestats.comp_unemp_durations(return_q = False)
             self.plot_unemp_durdistribs(keskikesto)

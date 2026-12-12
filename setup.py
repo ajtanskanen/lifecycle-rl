@@ -4,7 +4,7 @@ from setuptools.command.build_py import build_py as build_py_orig
 
 setup(name='lifecycle_rl',
 	version='3.0.0',
-	install_requires=['h5py','fin_benefits','numpy','gym_unemployment','numpy_financial','tabulate','pandas','tqdm','seaborn','matplotlib','ipython','celluloid'], 
+	install_requires=['h5py','fin_benefits','numpy','gym_unemployment','numpy_financial','tabulate','pandas','tqdm','seaborn','matplotlib','ipython','celluloid','scipy','gymnasium'], 
 	packages=find_packages(),	
     
     author="Antti J. Tanskanen",

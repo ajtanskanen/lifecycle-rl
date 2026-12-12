@@ -27,6 +27,7 @@ lifecycle_rl/runner_stablebaselines3.py
 lifecycle_rl/runner_standalone.py
 lifecycle_rl/runner_standalone_a3c.py
 lifecycle_rl/runner_standalone_v2.py
+lifecycle_rl/sb3_layers.py
 lifecycle_rl/simhelper.py
 lifecycle_rl/simstats.py
 lifecycle_rl/utils_old.py
