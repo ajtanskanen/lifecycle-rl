@@ -117,6 +117,14 @@ class EpisodeStats():
         else:
             print('Unknown version ',self.version)
 
+        self.set_state_columns()
+        self.reset(timestep,n_time,n_emps,n_pop,env,minimal,min_age,max_age,min_retirementage,year,params=params) #,lang=lang)
+
+    def set_state_columns(self) -> None:
+        '''
+        Versiokohtaiset tilastosarakkeet. Kutsutaan myös load_sim:ssä, koska ladatun tiedoston versio (esim. v11,
+        17 saraketta) voi poiketa ympäristön versiosta.
+        '''
         # sarake 16: v7-v11 työssä oleva opiskelija (tilastoissa johdettu), v12 äitiysvapaa ilman työsuhdetta (ympäristön tila)
         self.working_student_state = 16 if self.version in {7,8,9,10,11} else None
         self.motherleave_nonwork_state = 16 if self.version==12 else None
@@ -128,7 +136,6 @@ class EpisodeStats():
         self.set_fatherleave_states()
         self.palkka_states = {1,10,16} if self.working_student_state is not None else {1,10} # palkkatyössä (ei ve+työ)
 
-        self.reset(timestep,n_time,n_emps,n_pop,env,minimal,min_age,max_age,min_retirementage,year,params=params) #,lang=lang)
 
     def sum_q_to_a(self,myarray,axis=0):
         x = math.floor(round(1/0.25))
@@ -3157,7 +3164,7 @@ class EpisodeStats():
         if self.version==12:
             self.n_states = self.empstate.shape[1] # 20; vanhoissa tuloksissa 18, tai 19 maastamuuton kanssa
             self.n_emps = self.n_employment = self.n_states # ympäristön tilamäärä voi poiketa ladatusta tiedostosta
-            self.set_fatherleave_states()
+        self.set_state_columns() # ladatun tiedoston version mukaan (v11-tiedostossa ei v12:n tiloja 16, 17, 19)
         self.deceiced=f['deceiced'][()]
         self.rewstate=f['rewstate'][()]
         if 'poprewstate' in f.keys():
