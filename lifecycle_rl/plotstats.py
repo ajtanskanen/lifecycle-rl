@@ -644,6 +644,7 @@ class PlotStats():
         tyotaste = tyot_aste1*100 # työttömät/(työlliset+työttömät) 20-64-vuotiailla
         tyovoimatutk_tyollaste = self.empstats.get_tyollisyysaste_tyovoimatutkimus(self.year)
         tyovoimatutk_tytaste = self.empstats.get_tyottomyysaste_tyovoimatutkimus(self.year)
+        self.print_group_weights()
         print('\nSic! Työllisyysaste vastaa työvoimatilaston laskutapaa!')
         print(f'Työllisyysaste 20-64: {tyollaste:.2f}% (työvoimatutkimus {tyovoimatutk_tyollaste:.2f}%)')
         print(f'Työttömyysaste 20-64: {tyotaste:.2f}% (työvoimatutkimus {tyovoimatutk_tytaste:.2f}%)')
@@ -830,7 +831,8 @@ class PlotStats():
     def plot_pt_act(self,figname = None):
         '''
         Työaikavalinnat kahden paneelin kuvioina: osa-aika | kokoaika, ve+osa-aika | ve+kokoaika (työaikajakauma iän mukaan),
-        työaikajakauma | osatyön osuus (plot_parttime_ratio, complex_models), sekä osa-aika miehet | naiset.
+        työaikajakauma | osatyön osuus (plot_parttime_ratio, complex_models), osa-aika miehet | naiset
+        sekä vertailu työvoimatutkimukseen (plot_tyoaikavertailu).
         '''
         agg_pt,agg_ft,pt,ft,vept,veft,cpt,agg_combi = self.episodestats.comp_ptproportions()
 
@@ -874,12 +876,59 @@ class PlotStats():
         plt.tight_layout()
         plt.show()
 
+        self.plot_tyoaikavertailu(figname = figname)
+
         print('osa-aika','miehet',agg_pt[1,:])
         print('naiset',agg_pt[2,:])
         print('yht',agg_pt[0,:])
         print('kokoaika','miehet',agg_ft[1,:])
         print('naiset',agg_ft[2,:])
         print('yht',agg_ft[0,:])
+
+    def plot_tyoaikavertailu(self,figname = None):
+        '''
+        Työaikajakauma ja keskityöaika verrattuna työvoimatutkimukseen (empstats.stats_tyoaikajakauma, stats_keskityoaika):
+        taulukko ja pylväskuvat miehet | naiset. Mukana kaikki työssä olevat (tilat 1, 8, 9 ja 10).
+        Mallin työajat vastaavat tilaston luokkia: 8 ja 16 h = 1-19 h, 24 ja 32 h = 20-34 h, 40 h = 35-40 h, 48 h = yli 40 h.
+        '''
+        data = self.empstats.stats_tyoaikajakauma()
+        ka = self.empstats.stats_keskityoaika()
+        luokat = ['1-19 h','20-34 h','35-40 h','yli 40 h']
+        act = np.asarray(self.episodestats.infostats_pt_act,dtype = float)
+        tunnit = np.arange(8,49,8)
+
+        malli,vertailu = {},{}
+        rivit = {luokka: [] for luokka in luokat+['ka, kaikki [h]','ka, kokoaika [h]','ka, osa-aika [h]']}
+        for nimi,gset in (('kaikki',[0,1,2,3,4,5]),('miehet',[0,1,2]),('naiset',[3,4,5])):
+            lkm = np.concatenate([np.sum(act[:,tilat,:,:][:,:,gset,:],axis = (0,1,2)) for tilat in ([8,10],[1,9])])
+            osuus = 100*lkm/max(1,np.sum(lkm))
+            malli[nimi] = np.array([osuus[0]+osuus[1],osuus[2]+osuus[3],osuus[4],osuus[5]])
+            vertailu[nimi] = np.append(data[nimi][:3],np.sum(data[nimi][3:]))
+            keski = [np.sum(tunnit[v]*lkm[v])/max(1,np.sum(lkm[v])) for v in (slice(0,6),slice(3,6),slice(0,3))]
+            for rivi,m,d in zip(rivit.values(),list(malli[nimi])+keski,list(vertailu[nimi])+list(ka[nimi])):
+                rivi.extend([m,d])
+
+        df = pd.DataFrame.from_dict(rivit,orient = 'index',columns = [f'{n}, {t}' for n in ('kaikki','miehet','naiset') for t in ('malli','data')])
+        print('Työaikajakauma [%] ja keskityöaika työssä olevista. Data: työvoimatutkimus (OECD), palkansaajat, '
+              f'{data["vuosi"]}; 35-40 ja yli 40 tunnin luokkien raja on arvio')
+        print(tabulate(df,headers = 'keys',tablefmt = 'psql',floatfmt = ',.1f'))
+
+        fig,axs = plt.subplots(1,2,figsize = (12,4.5),sharey = True)
+        x = np.arange(len(luokat))
+        for ax,nimi in zip(axs,('miehet','naiset')):
+            ax.bar(x-0.2,malli[nimi],width = 0.4,label = 'malli')
+            ax.bar(x+0.2,vertailu[nimi],width = 0.4,label = f'havainto {data["vuosi"]}')
+            ax.set_xticks(x)
+            ax.set_xticklabels(luokat)
+            ax.set_title(f'Työaikajakauma, {nimi}')
+            ax.set_xlabel(self.labels['Työaika [h]'])
+            ax.tick_params(labelleft = True)
+            ax.legend(fontsize = 8)
+        axs[0].set_ylabel('Osuus työssä olevista [%]')
+        plt.tight_layout()
+        if figname is not None:
+            plt.savefig(figname+'tyoaikajakauma.'+self.figformat,format = self.figformat)
+        plt.show()
 
     def plot_unemp_after_ra(self,ax = None):
         self.plot_states(self.episodestats.stat_unemp_after_ra,ylabel = 'Unemp after ret.age',stack = False,start_from = 60,end_at = 70,ax = ax)
@@ -1001,7 +1050,7 @@ class PlotStats():
 
     def print_migration(self):
         '''
-        Muuttoliikkeen yhteenveto: ulkomailla syntyneiden osuus Suomessa asuvista 18-64-vuotiaista, maahan-, maasta- ja
+        Muuttoliikkeen yhteenveto: ulkomaalaistaustaisten osuus Suomessa asuvista 18-64-vuotiaista, maahan-, maasta- ja
         paluumuutto vuositasolle skaalattuna, ulkomailla asuvat sekä ulkomaille maksettu työeläke ja sen verot.
         '''
         e = self.episodestats
@@ -1011,12 +1060,14 @@ class PlotStats():
             print('Maahan saapuneita {:.1f} % simuloiduista, saapumisiän ka {:.1f} v'.format(100*np.mean(imm),np.mean(start[imm])))
         if hasattr(e,'comp_immigrant_share') and np.any(getattr(e,'popimmigrant',np.zeros(1)) > 0):
             _,_,osuus = e.comp_immigrant_share(18,64)
-            print('Ulkomailla syntyneitä {:.1f} % Suomessa asuvista 18-64-vuotiaista (2024: 13.2 %)'.format(100*osuus))
+            havainto = e.empstats.get_foreign_background_count()
+            print('Ulkomaalaistaustaisia {:.1f} % Suomessa asuvista 18-64-vuotiaista (havainto {:.1f} %)'.format(
+                100*osuus,100*havainto/e.empstats.comp_demog_agesum(18,64)))
             q_ulk = e.comp_immigrant_counts(e.scale_by_sex(e.gempstate[:,:,:],axis=2),e.resident_states())
             if q_ulk:
                 kaikki,tyoikaiset = q_ulk.values()
-                print('Ulkomaalaistaustaisia mallissa {:,.0f} henkeä, joista 18-64-vuotiaita {:,.0f} (2024: noin {:,.0f})'.format(
-                    kaikki,tyoikaiset,0.1316*e.empstats.comp_demog_agesum(18,64)))
+                print('Ulkomaalaistaustaisia mallissa {:,.0f} henkeä, joista 18-64-vuotiaita {:,.0f} (havainto {:,.0f})'.format(
+                    kaikki,tyoikaiset,havainto))
             pq = e.comp_couple_background(18,64) if hasattr(e,'comp_couple_background') else {}
             if pq:
                 # toteuma: Tilastokeskus 11w4 (2023, kaikki parit): ulk. puoliso 69 % ulkomaalais- ja 3 % suomalaistaustaisista
@@ -1033,12 +1084,26 @@ class PlotStats():
             print('Ulkomaille maksettu työeläke {:,.0f} milj. e/v, siitä verot {:,.0f} milj. e/v (vakaa tila)'.format(
                 q['tyoelake_ulkomaille_e_v']/1e6,q['verot_ulkomaille_e_v']/1e6))
 
+    def print_group_weights(self) -> None:
+        '''
+        Tulostaa, millä painoilla koulutusryhmät on skaalattu väestöön eri ikäluokissa simulointivuonna
+        '''
+        e = self.episodestats
+        if getattr(e,'group_rw',None) is None:
+            return
+        df = e.comp_group_weight_table()
+        print('\nKoulutusryhmien osuudet ikäluokittain vuonna {}, % sukupuolesta (m = miehet, n = naiset; 0 = enintään toinen aste, '
+              '1 = ISCED 4-6, 2 = ISCED 7-8)'.format(self.year))
+        for sp in 'mn':
+            sar = [c for c in df.columns if c[0]==sp]
+            print(tabulate(df[sar],headers = 'keys',tablefmt = 'psql',floatfmt = ['']+['.1f','.1f','.2f']*3))
+
     def comp_foreign_background_by_age(self) -> dict:
         '''
-        Suomessa asuvat ulkomaalaistaustaiset (popimmigrant) ikävuosittain väestötasolle skaalattuna sekä havainto 2024.
+        Suomessa asuvat ulkomaalaistaustaiset (popimmigrant) ikävuosittain väestötasolle skaalattuna sekä havainto.
         Malli: kunkin aika-askeleen Suomessa asuvien määrä (scale_by_sex, tilat resident_states) jaetaan
         ulkomaalaistaustaisiin väestötaulukon (popempstate) osuuden mukaan, ja askeleet summataan ikävuosittain
-        (kuten comp_immigrant_counts). Havainto: ulkomailla syntyneiden osuus 2024 (Rates.get_foreign_background_share_v12,
+        (kuten comp_immigrant_counts). Havainto: ulkomaalaistaustaisten osuus simulointivuonna (Rates.get_foreign_background_share_v12,
         iät 18-64) kertaa väestö (empstats.get_demog). Palauttaa iät, lukumäärät ja osuudet; tyhjä ilman taustatietoa.
         '''
         e = self.episodestats
@@ -1047,8 +1112,9 @@ class PlotStats():
             return {}
         pop = e.popempstate
         resident = (pop != 15) & (pop != e.ABROAD)
-        n_res = resident.sum(axis = 1).astype(float)
-        n_imm = (resident & (imm_pop[None,:pop.shape[1]] > 0)).sum(axis = 1).astype(float)
+        pw = e.get_pop_weights()[:pop.shape[0]] # ryhmien painot iän mukaan
+        n_res = np.sum(resident*pw,axis = 1,dtype = float)
+        n_imm = np.sum((resident & (imm_pop[None,:pop.shape[1]] > 0))*pw,axis = 1,dtype = float)
         asukkaita = np.sum(e.scale_by_sex(e.gempstate,axis = 2)[:,e.resident_states()],axis = 1)
         n = min(len(n_res),len(asukkaita))
         x = self.min_age+np.arange(n)*self.timestep
@@ -1072,7 +1138,7 @@ class PlotStats():
     def plot_foreign_background(self,figname = None):
         '''
         Suomessa asuvat ulkomaalaistaustaiset iän mukaan: lukumäärä ikävuosittain (vasen) ja osuus Suomessa asuvista
-        (oikea); malli yhtenäinen viiva, havainto 2024 (ulkomailla syntyneet, 18-64 v) katkoviiva.
+        (oikea); malli yhtenäinen viiva, havainto simulointivuonna (18-64 v) katkoviiva.
         '''
         q = self.comp_foreign_background_by_age()
         if not q:
@@ -1088,7 +1154,7 @@ class PlotStats():
         def left(ax):
             ax.plot(a,q['count']/1000,label = 'malli')
             if 'data_count' in q:
-                ax.plot(q['data_ages'],q['data_count']/1000,'--',label = 'havainto 2024')
+                ax.plot(q['data_ages'],q['data_count']/1000,'--',label = 'havainto')
             ax.set_xlabel(self.labels['age'])
             ax.set_ylabel('tuhatta henkeä ikävuodessa')
             ax.legend()
@@ -1096,7 +1162,7 @@ class PlotStats():
         def right(ax):
             ax.plot(a,100*q['share'],label = 'malli')
             if 'data_share' in q:
-                ax.plot(q['data_ages'],100*q['data_share'],'--',label = 'havainto 2024')
+                ax.plot(q['data_ages'],100*q['data_share'],'--',label = 'havainto')
             ax.set_xlabel(self.labels['age'])
             ax.set_ylabel('osuus Suomessa asuvista [%]')
             ax.legend()
@@ -1127,10 +1193,11 @@ class PlotStats():
             if e.save_pop and np.any(getattr(e,'popimmigrant',np.zeros(1)) > 0):
                 emp = e.popempstate
                 elossa = emp != 15 # ennen saapumista rivit ovat 15
+                pw = e.get_pop_weights()[:emp.shape[0]] # ryhmien painot iän mukaan
                 ulk = e.popimmigrant[None,:emp.shape[1]] > 0
                 for mask,lab in ((~ulk,'kantaväestö'),(ulk,'ulkomaalaistaustaiset')):
-                    n = np.sum(elossa & mask,axis = 1)
-                    ax.plot(x[1:],(100*np.sum((emp == abroad_state) & mask,axis = 1)/np.maximum(1,n))[1:],label = lab)
+                    n = np.sum((elossa & mask)*pw,axis = 1,dtype = float)
+                    ax.plot(x[1:],(100*np.sum(((emp == abroad_state) & mask)*pw,axis = 1,dtype = float)/np.maximum(1,n))[1:],label = lab)
             ax.set_xlabel(self.labels['age'])
             ax.set_ylabel('ulkomailla, % elossa olevista')
             ax.legend()
@@ -1797,6 +1864,13 @@ class PlotStats():
             x0 = [18,22.5,27.5,32.5,37.5,42.5,47.5,52.5,57.5,62.5,65]
             y0_men = [2482,2824,3441,3846,4182,4472,4712,4705,4538,4400,4401]
             y0_women = [2482,2824,3441,3846,4182,4472,4712,4705,4538,4400,4401]
+            interpol = True
+        elif self.year in [2026,2027,2028]:
+            # vuoden 2024 ansiot ansiotasoindeksillä (kuten wages_v2.setup_salaries)
+            x0 = [18,22.5,27.5,32.5,37.5,42.5,47.5,52.5,57.5,62.5,65]
+            ind = {2026: 1.038, 2027: 1.038*1.030, 2028: 1.038*1.030*1.035}[self.year]
+            y0_men = np.array([2359,2874,3381,3807,4182,4498,4811,4833,4698,4584,4252])*1.02596452*ind
+            y0_women = np.array([2294,2627,3167,3425,3622,3853,4009,3984,3880,3792,3602])*1.030147418*ind
             interpol = True
 
         if interpol:
@@ -2815,6 +2889,30 @@ class PlotStats():
         if figname is not None:
             plt.savefig(figname+'tyollisyysaste.'+self.figformat, format = self.figformat)
         plt.show()
+
+    def plot_emp_ax(self,ax,title = None,age_label = '',plot_legend = False,palette_EK = True):
+        '''
+        Piirtää mallin ja työssäkäyntitilaston työllisyysasteen iän mukaan annettuun akseliin ax
+        (yksi paneeli plot_emp_years-kuvaan).
+        '''
+        csfont = setup_EK_fonts()[0] if palette_EK else {}
+
+        tyollisyysaste,osatyoaste,tyottomyysaste,ka_tyottomyysaste = \
+            self.episodestats.comp_empratios(self.episodestats.empstate,self.episodestats.alive,unempratio = False)
+
+        x = np.linspace(self.min_age,self.max_age,self.n_time)
+        emp_statsratio_tkt = 100*self.empstats.emp_stats(tyossakayntitutkimus = True)
+
+        if title is not None:
+            ax.set_title(title)
+        ax.plot(x,tyollisyysaste,label = 'Life cycle model',color = 'black')
+        ax.plot(x,emp_statsratio_tkt,ls = '--',label = 'Observation',color = 'gray')
+        ax.set_xlabel(age_label,**csfont)
+        ax.set_ylabel('Employment rate %',**csfont)
+        ax.spines['top'].set_visible(False)
+        ax.spines['right'].set_visible(False)
+        if plot_legend:
+            ax.legend(frameon = False)
 
     def plot_emp_by_background(self,figname = None,palette_EK = False,min_age = 20,max_age = 64):
         '''
@@ -4214,7 +4312,7 @@ class PlotStats():
         paiva = {2018: 27.86,2019: 27.86,2020: 28.94,2021: 29.05,2022: 29.67}
         if year in paiva:
             return paiva[year]*25
-        return (27.86 if year < 2018 else 31.99)*25
+        return (27.86 if year < 2018 else 31.99)*25*(2023/1983 if year == 2028 else 1.0) # 2028: KEL-indeksin ennuste
 
     def plot_aitiysraha(self,figname = None,minimi = None,tol = 0.5):
         '''
@@ -4241,7 +4339,7 @@ class PlotStats():
             return paiva[year]*25
         if year < 2018:
             return 24.64*25
-        return 31.99*25*(1.028 if year >= 2026 else 1.0)
+        return 31.99*25*(2023/1983 if year == 2028 else 1.0) # 2028: KEL-indeksin ennuste
 
     def plot_svraha(self,figname = None,minimi = None,tol = 0.5):
         '''
@@ -6945,3 +7043,53 @@ class PlotStats():
             tyoll_virta2,tyot_virta2 = cc2.episodestats.comp_virrat(ansiosid = False,tmtuki = True,putki = True,outsider = False)
             self.plot_compare_virrat(tyot_virta,tyot_virta2,min_time = 40,max_time = 64,virta_label = 'tm-Työttömyys',label1 = label1,label2 = label2)
             self.plot_compare_virrat(tyot_virta,tyot_virta2,min_time = 55,max_time = 64,virta_label = 'tm-Työttömyys',label1 = label1,label2 = label2)
+
+
+def plot_emp_years(results,years = range(2018,2026),env = 'unemployment-v12',nrows = None,ncols = 2,figsize = None,
+                   figname = None,figformat = 'pdf',age_label = 'Age [y]',plot_legend = True,palette_EK = True,silent = True,
+                   **lifecycle_kwargs):
+    '''
+    Piirtää mallin ja havaitun työllisyysasteen iän mukaan usealle vuodelle omiin paneeleihinsa.
+
+    results: dict vuosi -> simulointitulosten tiedosto (kuten results[y] baseline-notebookissa)
+    years: piirrettävät vuodet; paneelit täytetään sarakkeittain (ylhäältä alas, sitten seuraava sarake).
+        Vuosia voi olla pariton määrä: ylimääräiset paneelit piilotetaan.
+    nrows: rivien määrä; oletuksena niin monta kuin ncols sarakkeeseen tarvitaan (ceil(vuodet/ncols))
+    figsize: kuvan koko; oletuksena (5*ncols,3*nrows)
+    silent: True piilottaa Lifecycle- ja ympäristöolioiden tulostukset (parametriluettelo ym.)
+    lifecycle_kwargs: Lifecycle-olion parametrit (mortality, include_ove, unemp_limit_reemp, library, ...)
+    figname: jos annettu, kuva tallennetaan tiedostoon figname (+ '.'+figformat, jos tiedostopäätettä ei ole)
+
+    Palauttaa (fig,ax).
+    '''
+    from .lifecycle_v3 import Lifecycle # vasta tässä: lifecycle_v3 tuo plotstats-moduulin
+
+    years = list(years)
+    if nrows is None:
+        nrows = -(-len(years)//ncols) # ceil
+    if figsize is None:
+        figsize = (5*ncols,3*nrows)
+    if len(years) > nrows*ncols:
+        raise ValueError(f'plot_emp_years: {len(years)} vuotta ei mahdu {nrows}x{ncols} paneeliin')
+
+    kwargs = dict(perustulo = False,include_putki = True,silent = silent,profile = True)
+    kwargs.update(lifecycle_kwargs)
+
+    fig,ax = plt.subplots(nrows,ncols,figsize = figsize,squeeze = False)
+    for k,y in enumerate(years):
+        cc = Lifecycle(env = env,year = y,**kwargs)
+        cc.load_sim(results[y])
+        row,col = k % nrows,k // nrows
+        bottom = (row == nrows-1) or (k == len(years)-1)
+        cc.plotstats.plot_emp_ax(ax[row,col],title = y,age_label = age_label if bottom else '',
+                                 plot_legend = plot_legend,palette_EK = palette_EK)
+    for k in range(len(years),nrows*ncols): # tyhjät paneelit pois
+        ax[k % nrows,k // nrows].set_visible(False)
+
+    fig.tight_layout()
+    if figname is not None:
+        if '.' not in figname.split('/')[-1]:
+            figname = figname+'.'+figformat
+        fig.savefig(figname,format = figformat)
+
+    return fig,ax

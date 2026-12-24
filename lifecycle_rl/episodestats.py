@@ -17,6 +17,7 @@ import matplotlib as mpl
 import seaborn as sns
 import math
 import json
+import functools
 import ast
 from tabulate import tabulate
 import pandas as pd
@@ -31,7 +32,27 @@ from datetime import datetime
 
 #locale.setlocale(locale.LC_ALL, 'fi_FI')
 
+def simuloiduin_painoin(func):
+    '''
+    Kääre funktiolle, joka tarvitsee simuloidut tiedot sellaisinaan (tallennus, intensiteettien lähtötiedot):
+    ryhmäpainotus (EpisodeStats.apply_group_weights) puretaan funktion ajaksi ja palautetaan lopuksi.
+    '''
+    @functools.wraps(func)
+    def wrapper(self,*args,**kwargs):
+        painotettu = self.remove_group_weights()
+        try:
+            return func(self,*args,**kwargs)
+        finally:
+            if painotettu:
+                self.apply_group_weights()
+    return wrapper
+
 class EpisodeStats():
+    # True: ladatut tulokset painotetaan väestön ikä-, sukupuoli- ja koulutusrakenteeseen (apply_group_weights)
+    group_scaling = True
+    group_rw = None # ryhmän g suhteellinen paino aika-askeleella t (n_time,n_groups); None = ei painotusta
+    _simuloidut = None # painotettujen muuttujien simuloidut arvot
+
     def __init__(self,timestep,n_time,n_emps,n_pop,env,minimal,min_age,max_age,min_retirementage,
                 year=2018,version=9,params=None,gamma=0.92,silent=False,rapid=False,save_pop=False,
                 include_perustulo=False,parttime_actions=None,lang='English'):
@@ -192,6 +213,8 @@ class EpisodeStats():
         self.set_datetime()
 
     def init_variables(self):
+        self.group_rw = None
+        self._simuloidut = None
         n_emps=self.n_states
         self.empstate = np.zeros((self.n_time,n_emps),dtype = np.int64)
         self.emp_htv = np.zeros((self.n_time,self.n_groups,n_emps),dtype = float)
@@ -491,6 +514,10 @@ class EpisodeStats():
         yhdistetään tilamäärillä painottaen; summat lasketaan yhteen. Tehtävä ennen kuin
         empstate ja gempstate summataan.
         '''
+        # yhdistetään simuloidut määrät; painotus tehdään vasta, kun yhdistetyt tulokset ladataan
+        self.remove_group_weights()
+        cc.remove_group_weights()
+
         n_emps1=self.n_employment
         n_emps2=cc.n_employment
 
@@ -2303,8 +2330,9 @@ class EpisodeStats():
         resident = (emp != 15) & (emp != self.ABROAD)
         imm = resident & (self.popimmigrant[None,:emp.shape[1]] > 0)
         ages = self.min_age+np.arange(emp.shape[0])*self.timestep
-        n_res = resident.sum(axis=1).astype(float)
-        n_imm = imm.sum(axis=1).astype(float)
+        pw = self.get_pop_weights()[:emp.shape[0]]
+        n_res = np.sum(resident*pw,axis=1,dtype=float)
+        n_imm = np.sum(imm*pw,axis=1,dtype=float)
         years = np.arange(int(self.min_age),int(np.max(ages))+1)
         share = np.array([n_imm[(ages>=y)&(ages<y+1)].sum()/max(1.0,n_res[(ages>=y)&(ages<y+1)].sum()) for y in years])
         mask = (ages>=min_age)&(ages<max_age+1)
@@ -2323,8 +2351,9 @@ class EpisodeStats():
             return {}
         pop = self.popempstate
         resident = (pop != 15) & (pop != self.ABROAD)
-        n_res = resident.sum(axis=1).astype(float)
-        n_imm = (resident & (imm_pop[None,:pop.shape[1]] > 0)).sum(axis=1).astype(float)
+        pw = self.get_pop_weights()[:pop.shape[0]]
+        n_res = np.sum(resident*pw,axis=1,dtype=float)
+        n_imm = np.sum((resident & (imm_pop[None,:pop.shape[1]] > 0))*pw,axis=1,dtype=float)
         osuus = n_imm/np.maximum(1.0,n_res)
         asukkaita = np.sum(emp[:,kaikkitilat],axis=1)
         n = min(len(osuus),len(asukkaita))
@@ -2352,6 +2381,7 @@ class EpisodeStats():
         employed = np.isin(emp,[1,5,6,8,9,10,14]) & resident
         imm = imm_pop[:n] > 0
         women = self.infostats_group[:n,0] >= 3
+        pw = self.get_pop_weights()[:emp.shape[0]]
         ages = self.min_age+np.arange(emp.shape[0])*self.timestep
         years = np.arange(int(self.min_age),int(np.max(ages))+1)
         yi = np.floor(ages).astype(int)-int(self.min_age)
@@ -2360,14 +2390,14 @@ class EpisodeStats():
         for tausta,bm in (('kaikki',np.ones(n,bool)),('suom',~imm),('ulk',imm)):
             for sukupuoli,sm in (('kaikki',np.ones(n,bool)),('miehet',~women),('naiset',women)):
                 cols = bm & sm
-                res_t = resident[:,cols].sum(axis=1).astype(float)
-                emp_t = employed[:,cols].sum(axis=1).astype(float)
+                res_t = np.sum(resident[:,cols]*pw[:,cols],axis=1,dtype=float)
+                emp_t = np.sum(employed[:,cols]*pw[:,cols],axis=1,dtype=float)
                 res_y = np.bincount(yi,weights=res_t,minlength=len(years))
                 emp_y = np.bincount(yi,weights=emp_t,minlength=len(years))
                 with np.errstate(invalid='ignore',divide='ignore'):
                     out['profile'][(tausta,sukupuoli)] = np.where(res_y > 0,100*emp_y/np.maximum(res_y,1),np.nan)
                 out['rate'][(tausta,sukupuoli)] = 100*emp_t[mask_age].sum()/max(1.0,res_t[mask_age].sum())
-                out['n'][(tausta,sukupuoli)] = int(res_t[mask_age].sum())
+                out['n'][(tausta,sukupuoli)] = int(resident[:,cols][mask_age].sum())
         return out
 
     def comp_couple_background(self,min_age: float = 18,max_age: float = 64) -> dict:
@@ -2912,6 +2942,7 @@ class EpisodeStats():
             txt += f', malli {self.rl_model}'
         return txt
 
+    @simuloiduin_painoin
     def save_sim(self,filename):
         '''
         Save simulation results
@@ -3120,6 +3151,7 @@ class EpisodeStats():
         return val
 
     def load_sim(self,filename,n_pop=None,print_pop=False,silent=False):
+        self.remove_group_weights()
         f = h5py.File(filename, 'r')
 
         if 'version' in f.keys():
@@ -3501,6 +3533,8 @@ class EpisodeStats():
             print('n_pop {}'.format(self.n_pop))
 
         f.close()
+
+        self.apply_group_weights()
         
     def scale_error(self,x,target=None,averaged=False):
         return (target-self.comp_scaled_consumption(x,averaged=averaged))
@@ -3723,12 +3757,13 @@ class EpisodeStats():
         te = rows[:,-1] # vuoden viimeinen neljännes
         annual = self.infostats_poptulot_netto[rows,:].sum(axis=1) # (vuosi, henkilö)
         alive = ~(self.get_alivemask()[te,:])
-        agew = np.broadcast_to(np.asarray(self.get_scalex())[te,:1],(n_years,self.n_pop//2))
+        pw = np.asarray(self.get_scalex())[te,:1]*self.get_pop_weights(te) # henkilöiden painot iän ja ryhmän mukaan
+        agew_m,agew_s = pw[:,0::2],pw[:,1::2]
 
         puoliso = getattr(self,'infostats_pop_puoliso',None)
         lapset = getattr(self,'infostats_pop_children_under18',None)
         if not self.save_pop or puoliso is None or lapset is None:
-            w = np.broadcast_to(np.asarray(self.get_scalex())[te,:1],annual.shape)
+            w = np.asarray(self.get_scalex())[te,:1]*self.get_pop_weights(te)
             return annual[alive],w[alive]
 
         m_inc,s_inc = annual[:,0::2],annual[:,1::2]
@@ -3738,16 +3773,16 @@ class EpisodeStats():
 
         # pariskunnat
         inc_c = (m_inc+s_inc)[married]/(1.5+0.3*c[married])
-        w_c = ((2.0+c)*agew)[married]
+        w_c = ((2.0+c)*0.5*(agew_m+agew_s))[married] # pariskunnalla puolisoiden keskiarvo
         # yksin asuvat
         single_m = m_alive & ~married
         single_s = s_alive & ~married
         c_m = np.where(s_alive,0.0,c) # miehellä lapset vain, jos nainen on kuollut
         c_s = c
         inc_m = m_inc[single_m]/(1.0+0.3*c_m[single_m])
-        w_m = ((1.0+c_m)*agew)[single_m]
+        w_m = ((1.0+c_m)*agew_m)[single_m]
         inc_s = s_inc[single_s]/(1.0+0.3*c_s[single_s])
-        w_s = ((1.0+c_s)*agew)[single_s]
+        w_s = ((1.0+c_s)*agew_s)[single_s]
 
         return np.concatenate([inc_c,inc_m,inc_s]),np.concatenate([w_c,w_m,w_s])
 
@@ -3791,7 +3826,7 @@ class EpisodeStats():
             te = rows[:,-1]
             annual = self.infostats_poptulot_netto[rows,:].sum(axis=1)
             alive = ~(self.get_alivemask()[te,:])
-            wall = np.broadcast_to(np.asarray(self.get_scalex())[te,:1],annual.shape)
+            wall = np.asarray(self.get_scalex())[te,:1]*self.get_pop_weights(te)
             income,w = annual[alive],wall[alive]
 
         return self.weighted_gini(income,w)
@@ -3844,6 +3879,7 @@ class EpisodeStats():
 
         if grouped:
             scalex=demog2/self.alive
+            rw = self.get_group_rw()
             ps = np.zeros((self.n_time,6))
             ps_norw = np.zeros((self.n_time,6))
             a_ps = np.zeros(6)
@@ -3858,21 +3894,23 @@ class EpisodeStats():
                     elif e in set([8,9]):
                         ps[t,g] += self.infostats_pop_wage[t,k]
             for g in range(6):
-                a_ps[g] = np.sum(scalex[min_cage:max_cage,0]*ps[min_cage:max_cage,g])
-                a_ps_norw[g] = np.sum(scalex[min_cage:max_cage,0]*ps_norw[min_cage:max_cage,g])
+                a_ps[g] = np.sum(scalex[min_cage:max_cage,0]*rw[min_cage:max_cage,g]*ps[min_cage:max_cage,g])
+                a_ps_norw[g] = np.sum(scalex[min_cage:max_cage,0]*rw[min_cage:max_cage,g]*ps_norw[min_cage:max_cage,g])
         else:
             scalex=demog2/self.alive
+            rw = self.get_group_rw()
             ps = np.zeros((self.n_time,1))
             ps_norw = np.zeros((self.n_time,1))
 
             for k in range(self.n_pop):
+                w = rw[:,int(self.infostats_group[k,0])]
                 for t in range(min_cage,max_cage):
                     e=int(self.popempstate[t,k])
                     if e in self.palkka_states:
-                        ps[t,0] += self.infostats_pop_wage[t,k]
-                        ps_norw[t,0] += self.infostats_pop_wage[t,k]
+                        ps[t,0] += self.infostats_pop_wage[t,k]*w[t]
+                        ps_norw[t,0] += self.infostats_pop_wage[t,k]*w[t]
                     elif e in set([8,9]):
-                        ps[t,0] += self.infostats_pop_wage[t,k]
+                        ps[t,0] += self.infostats_pop_wage[t,k]*w[t]
 
             a_ps = np.sum(scalex[min_cage:max_cage,0]*ps[min_cage:max_cage,0])
             a_ps_norw = np.sum(scalex[min_cage:max_cage,0]*ps_norw[min_cage:max_cage,0])
@@ -3895,31 +3933,35 @@ class EpisodeStats():
 
         if grouped:
             scalex=demog2/self.alive
+            rw = self.get_group_rw()
             ps = np.zeros((self.n_time,self.n_states))
             a_ps = np.zeros(self.n_states)
             for k in range(self.n_pop):
+                w = rw[:,int(self.infostats_group[k,0])]
                 for t in range(min_cage,max_cage):
                     e=int(self.popempstate[t,k])
                     if e in self.palkka_states or e in {8,9}:
-                        ps[t,e] += self.infostats_pop_wage[t,k]
+                        ps[t,e] += self.infostats_pop_wage[t,k]*w[t]
                     elif e in set([0,2,3,4,5,6,7,10,11,12,13,14,16,17,19]):
                         if include_kela:
-                            ps[t,e] += self.infostats_pop_potential_wage[t,k]*(1-self.infostats_pop_wage_reduction[t,k])
+                            ps[t,e] += self.infostats_pop_potential_wage[t,k]*(1-self.infostats_pop_wage_reduction[t,k])*w[t]
                         else:
                             if self.infostats_paid_tyel_pension[t,k]>0:
-                                ps[t,e] += self.infostats_pop_potential_wage[t,k]*(1-self.infostats_pop_wage_reduction[t,k])
+                                ps[t,e] += self.infostats_pop_potential_wage[t,k]*(1-self.infostats_pop_wage_reduction[t,k])*w[t]
             for g in range(self.n_states):
                 a_ps[g] = np.sum(scalex[min_cage:max_cage,0]*ps[min_cage:max_cage,g])
         else:
             scalex=demog2/self.alive
+            rw = self.get_group_rw()
             ps = np.zeros((self.n_time,1))
             ps_norw = np.zeros((self.n_time,1))
 
             for k in range(self.n_pop):
+                w = rw[:,int(self.infostats_group[k,0])]
                 for t in range(min_cage,max_cage):
                     e=int(self.popempstate[t,k])
                     if e in set([3,14,17]):
-                        ps[t,0] += self.infostats_pop_potential_wage[t,k]*(1-self.infostats_pop_wage_reduction[t,k])
+                        ps[t,0] += self.infostats_pop_potential_wage[t,k]*(1-self.infostats_pop_wage_reduction[t,k])*w[t]
 
             a_ps = np.sum(scalex[min_cage:max_cage,0]*ps[min_cage:max_cage,0])
 
@@ -3944,14 +3986,16 @@ class EpisodeStats():
 
         scalex=demog2/self.alive 
         ps = np.zeros((self.n_time,1))
+        rw = self.get_group_rw()
         for k in range(self.n_pop):
+            w = rw[:,int(self.infostats_group[k,0])]
             for t in range(min_cage,max_cage):
                 if int(self.popempstate[t,k])==3:
                     if include_kela:
-                        ps[t,0] += self.stat_pop_diswage5y[k,0]
+                        ps[t,0] += self.stat_pop_diswage5y[k,0]*w[t]
                     else:
                         if self.infostats_paid_tyel_pension[t,k]>0:
-                            ps[t,0] += self.stat_pop_diswage5y[k,0]
+                            ps[t,0] += self.stat_pop_diswage5y[k,0]*w[t]
 
         ps *= scale
         a_ps = np.sum(scalex[min_cage:max_cage,0]*ps[min_cage:max_cage,0])
@@ -3975,11 +4019,13 @@ class EpisodeStats():
         #pot=self.comp_potential_palkkasumma()
         allowed = set([e])
 
+        rw = self.get_group_rw()
         for k in range(self.n_pop):
+            w = rw[:,int(self.infostats_group[k,0])]
             for t in range(retage):
                 if self.popempstate[t,k] in allowed:
-                    menetetty_palkka_reduced[t] += self.infostats_pop_potential_wage[t,k]*(1-self.infostats_pop_wage_reduction[t,k])
-                    tk[t] += 1
+                    menetetty_palkka_reduced[t] += self.infostats_pop_potential_wage[t,k]*(1-self.infostats_pop_wage_reduction[t,k])*w[t]
+                    tk[t] += w[t]
 
         demog2=self.empstats.get_demog()
         scalex=demog2/self.alive
@@ -4110,13 +4156,14 @@ class EpisodeStats():
             c = self.infostats_pop_children_under18[t,0::2].astype(int)
             m_alive,s_alive = ~dead[t,0::2],~dead[t,1::2]
             married = (self.infostats_pop_puoliso[t,0::2]>0) & m_alive & s_alive
-            w = sx[t]*self.timestep # rivit ovat neljänneksiä, demografia vuosikohorttia
+            w = sx[t]*self.timestep*self.get_pop_weights([t])[0] # rivit ovat neljänneksiä, demografia vuosikohorttia
+            w_m,w_s = w[0::2],w[1::2]
             single_w = s_alive & ~married
             single_m = m_alive & ~married
             c_m = np.where(s_alive,0,c)
-            np.add.at(counts,np.minimum(c[married],11),w)
-            np.add.at(counts,np.minimum(c[single_w],11),w)
-            np.add.at(counts,np.minimum(c_m[single_m],11),w)
+            np.add.at(counts,np.minimum(c[married],11),0.5*(w_m+w_s)[married]) # pariskunnalla puolisoiden keskiarvo
+            np.add.at(counts,np.minimum(c[single_w],11),w_s[single_w])
+            np.add.at(counts,np.minimum(c_m[single_m],11),w_m[single_m])
         return counts
 
     def comp_children_hist(self,max_age=75):
@@ -4157,7 +4204,8 @@ class EpisodeStats():
                     continue
                 alive_w = ~dead[t,1::2]
                 if alive_w.sum()>0:
-                    rates.append(np.sum(births[t-1][alive_w])/alive_w.sum())
+                    w = self.get_pop_weights([t])[0,1::2][alive_w] # naisten painot ryhmän mukaan
+                    rates.append(np.sum(births[t-1][alive_w]*w)/np.sum(w))
             if rates: # syntyneitä naista kohti vuodessa (puuttuvat neljännekset keskiarvolla) kertaa naisten määrä
                 out[k] = np.mean(rates)*self.inv_timestep*demog_women[self.map_age(a)]
         return ages,out
@@ -4400,16 +4448,19 @@ class EpisodeStats():
             tyoll_osuus = np.zeros(n_time)
             htv_osuus = np.zeros(n_time)
             nn = np.zeros(n_time)
+            rw = self.get_group_rw()
+            ryhma = self.infostats_group[:,0].astype(int)
             for t in range(n_time):
                 for k in range(self.n_pop):
                     if not mask[t,k]:
+                        w = rw[t,ryhma[k]]
                         emp = self.popempstate[t,k]
                         if emp not in (2,8,9,15,self.ABROAD): # ei eläkeläisiä, kuolleita eikä ulkomailla asuvia
-                            nn[t] += 1
+                            nn[t] += w
                         if emp in set([1,10]):
-                            tyoll_osuus[t] += 1
+                            tyoll_osuus[t] += w
                             pt_act = int(self.infostats_pop_pt_act[t,k])
-                            htv_osuus[t] += self.parttime_actions[emp,pt_act]
+                            htv_osuus[t] += self.parttime_actions[emp,pt_act]*w
 
             #nn=np.sum(mask,axis=1)
             tyoll_osuus = tyoll_osuus / nn
@@ -4520,6 +4571,221 @@ class EpisodeStats():
             return self.stats_employed,self.stats_parttime,self.stats_unemployed
 
     # skaalaus
+
+    def comp_group_weights(self):
+        '''
+        Ryhmien suhteelliset painot (n_time,n_groups), joilla simuloitu väestö vastaa havaittua ikä-, sukupuoli- ja
+        koulutusrakennetta (jälkiositus):
+
+            rw[t,g] = (väestö[t,g]/väestö[t]) / (galive[t,g]/alive[t])
+
+        Elossa olevien määrä ei muutu, joten kertoimella demog/alive skaalattu ryhmä g saa väestön väestö[t,g].
+        Jos ryhmässä ei ole ketään simuloitua, sen väestö jaetaan saman sukupuolen muille ryhmille.
+        '''
+        elossa = np.asarray(self.galive,dtype=float)
+        vaesto = self.empstats.get_demog_bygroup()
+        tavoite = np.where(elossa>0,vaesto,0.0)
+        for gr in (slice(0,3),slice(3,6)):
+            jaettu = np.sum(tavoite[:,gr],axis=1,keepdims=True)
+            tavoite[:,gr] *= np.where(jaettu>0,np.sum(vaesto[:,gr],axis=1,keepdims=True)/np.where(jaettu>0,jaettu,1.0),0.0)
+        yht = np.sum(tavoite,axis=1,keepdims=True)
+        rw = tavoite/np.where(yht>0,yht,1.0)*np.sum(elossa,axis=1,keepdims=True)/np.where(elossa>0,elossa,1.0)
+        return np.where((elossa>0) & (yht>0),rw,1.0)
+
+    def apply_group_weights(self) -> bool:
+        '''
+        Painottaa tulokset niin, että ryhmien (sukupuoli x koulutus) osuudet vastaavat väestöä kussakin iässä.
+        Simuloinnissa koulutusryhmien osuudet ovat samat kaikenikäisillä (25-64-vuotiaiden osuudet).
+
+        Kutsutaan load_sim():n lopuksi, joten kaikki muuttujista empstate, gempstate, galive, emp_htv ja infostats_*
+        laskettavat summat ja osuudet ovat painotettuja. Tulostiedosto säilyy simuloituna (save_sim). Henkilötason
+        taulukoita (pop*) ei muuteta: niitä summaavat funktiot käyttävät painoja get_pop_weights().
+
+        - ryhmittäiset muuttujat: ryhmän paino, kokonaissummat ryhmien painotettuina summina
+        - tiloittaiset muuttujat ilman ryhmätietoa: paino henkilötiedoista (save_pop), muuten tilassa olevien
+          keskimääräinen paino (likimääräinen); veroissa ja tuloissa summa sovitetaan ryhmistä laskettuun summaan
+        - ennallaan: palkkiot, työuran pituus ja kesto tilassa (stat_tyoura, time_in_state), kassanjasen, humancapital
+          ja muuttovirrat (stat_immigrated, stat_emigrated, stat_returned)
+
+        Vain v12, jonka ryhmät ovat koulutusryhmiä. Palauttaa True, jos painotus tehtiin.
+        '''
+        if self.group_rw is not None:
+            return True
+        if not self.group_scaling or self.version != 12 or self.n_groups != 6 or np.shape(self.galive) != (self.n_time,6):
+            return False
+
+        rw = self.comp_group_weights()
+        vanhat = {}
+        def aseta(nimi,arvo):
+            vanhat[nimi] = getattr(self,nimi)
+            setattr(self,nimi,arvo)
+        def on(nimi,muoto):
+            x = getattr(self,nimi,None)
+            return x is not None and np.shape(x)[:len(muoto)] == muoto
+
+        T,N = self.gempstate.shape[0],self.gempstate.shape[1]
+        gemp0,emp0 = self.gempstate,np.asarray(self.empstate,dtype=float)
+        naisia0 = np.sum(self.galive[:,3:6],axis=1)
+        aseta('gempstate',gemp0*rw[:,None,:])
+        aseta('empstate',emp0+np.sum(gemp0*(rw-1.0)[:,None,:],axis=2))
+        aseta('galive',self.galive*rw)
+        # tilassa olevien keskimääräinen paino
+        fs = np.where(emp0>0,self.empstate/np.where(emp0>0,emp0,1.0),1.0)
+        naiset = (np.sum(self.galive[:,3:6],axis=1)/np.maximum(1,naisia0))[:,None]
+
+        if on('emp_htv',(T,6)):
+            aseta('emp_htv',self.emp_htv*rw[:,:,None])
+        if on('infostats_pt_act',(T,N,6)):
+            aseta('infostats_pt_act',self.infostats_pt_act*rw[:,None,:,None])
+
+        # rahamäärät ryhmittäin ja yhteensä; suhde = painotettu summa / simuloitu summa
+        suhde = {}
+        for nimi in [k for k in vars(self) if k.startswith('infostats_') and k.endswith('_group')]:
+            if not on(nimi,(T,6)):
+                continue
+            x = getattr(self,nimi)
+            aseta(nimi,x*rw)
+            yht = nimi[:-len('_group')]
+            if on(yht,(T,1)):
+                vanha = getattr(self,yht)
+                aseta(yht,vanha+np.sum(x*(rw-1.0),axis=1,keepdims=True))
+                nolla = np.abs(vanha)<1e-9
+                suhde[yht] = np.where(nolla,1.0,getattr(self,yht)/np.where(nolla,1.0,vanha))
+
+        # muuttujan painotettu ja simuloitu summa tiloittain henkilötiedoista (likiarvo fs, jos niitä ei ole)
+        hlot = self.save_pop and on('popempstate',(T,)) and self.popempstate.shape[1]<=len(self.infostats_group)
+        if hlot:
+            hw = rw[:,self.infostats_group[:self.popempstate.shape[1],0].astype(int)]
+            solu = (np.arange(T)[:,None]*N+self.popempstate.astype(int)).ravel()
+        def tilapaino(pop):
+            if not hlot or not on(pop,self.popempstate.shape):
+                return fs
+            x = np.nan_to_num(np.asarray(getattr(self,pop),dtype=float))
+            a = np.bincount(solu,weights=x.ravel(),minlength=T*N).reshape(T,N)
+            b = np.bincount(solu,weights=(x*hw).ravel(),minlength=T*N).reshape(T,N)
+            return np.where(a>1e-9,b/np.where(a>1e-9,a,1.0),fs)
+
+        # rahamäärät tiloittain
+        fs_palkka = tilapaino('infostats_pop_wage')
+        for nimi,yht in (('infostats_palkkatulo_emp','infostats_palkkatulo'),('infostats_tulot_netto_emp','infostats_tulot_netto'),
+                         ('infostats_taxes_distrib','infostats_taxes'),('infostats_valtionvero_distrib','infostats_valtionvero'),
+                         ('infostats_kunnallisvero_distrib','infostats_kunnallisvero'),('infostats_ylevero_distrib','infostats_ylevero')):
+            if on(nimi,(T,N)) and yht in suhde:
+                x = getattr(self,nimi)
+                uusi = x*(fs_palkka if nimi=='infostats_palkkatulo_emp' else fs)
+                s = np.sum(uusi,axis=1,keepdims=True)
+                aseta(nimi,uusi*np.where(s>0,np.sum(x,axis=1,keepdims=True)*suhde[yht]/np.where(s>0,s,1.0),1.0))
+        if 'infostats_palkkatulo_emp' in vanhat and on('infostats_palkkatulo_eielakkeella',(T,1)):
+            muut = [k for k in range(N) if k not in (8,9)]
+            v = np.sum(vanhat['infostats_palkkatulo_emp'][:,muut],axis=1,keepdims=True)
+            u = np.sum(self.infostats_palkkatulo_emp[:,muut],axis=1,keepdims=True)
+            aseta('infostats_palkkatulo_eielakkeella',self.infostats_palkkatulo_eielakkeella*np.where(v>0,u/np.where(v>0,v,1.0),1.0))
+        if 'infostats_tulot_netto' in suhde and on('infostats_equivalent_income',(T,1)):
+            aseta('infostats_equivalent_income',self.infostats_equivalent_income*suhde['infostats_tulot_netto'])
+
+        # lukumäärät tiloittain
+        for nimi,pop in (('infostats_puoliso','infostats_pop_puoliso'),('infostats_pinkslip','infostats_pop_pinkslip'),
+                         ('stat_toe','infostats_pop_toe'),('infostats_children_under3','infostats_pop_children_under3'),
+                         ('infostats_children_under7','infostats_pop_children_under7'),
+                         ('infostats_children_under18','infostats_pop_children_under18')):
+            if on(nimi,(T,N)):
+                aseta(nimi,getattr(self,nimi)*tilapaino(pop))
+        # keskiarvot tiloittain
+        for nimi,pop in (('salaries_emp','infostats_pop_potential_wage'),('stat_pension','infostats_pop_pension'),
+                         ('stat_paidpension','infostats_pop_paidpension')):
+            if hlot and on(nimi,(T,N)) and on(pop,self.popempstate.shape):
+                aseta(nimi,getattr(self,nimi)*tilapaino(pop)/np.where(fs>0,fs,1.0))
+        if on('infostats_ove',(T,N)):
+            if on('infostats_ove_g',(T,N,6)):
+                aseta('infostats_ove',self.infostats_ove+np.sum(self.infostats_ove_g*gemp0*(rw-1.0)[:,None,:],axis=2))
+            else:
+                aseta('infostats_ove',self.infostats_ove*fs)
+        # virrat: lähtötilan paino edellisellä askeleella
+        fs1 = np.vstack([fs[:1],fs[:-1]])
+        for nimi in ('siirtyneet','pysyneet'):
+            if on(nimi,(T,N)):
+                aseta(nimi,getattr(self,nimi)*fs1)
+        if on('siirtyneet_det',(T,N,N)):
+            aseta('siirtyneet_det',self.siirtyneet_det*fs1[:,:,None])
+        # yksinhuoltajat ovat (puolison kuolemaa lukuun ottamatta) naisia; parit pysyvät ennallaan
+        if on('infostats_yksinhuoltaja',(T,1)) and on('infostats_lapsiperheita',(T,1)):
+            lisa = self.infostats_yksinhuoltaja*(naiset-1.0)
+            aseta('infostats_yksinhuoltaja',self.infostats_yksinhuoltaja+lisa)
+            aseta('infostats_lapsiperheita',self.infostats_lapsiperheita+lisa)
+        if N > self.ABROAD:
+            for nimi in ('stat_abroad','stat_tyoelake_abroad','stat_taxes_abroad'):
+                if on(nimi,(T,1)):
+                    aseta(nimi,getattr(self,nimi)*fs[:,[self.ABROAD]])
+        # palkan reduktio on tilan keskiarvo, joka lasketaan ryhmien keskiarvoista
+        if on('stat_wage_reduction_g',(T,N,6)) and on('stat_wage_reduction',(T,N)):
+            n0 = np.maximum(1,emp0)
+            ero = np.sum(self.stat_wage_reduction_g*gemp0*(rw-1.0)[:,None,:],axis=2)
+            aseta('stat_wage_reduction',np.where(emp0>0,(self.stat_wage_reduction*n0+ero)/np.where(self.empstate>0,self.empstate,1.0),self.stat_wage_reduction))
+
+        self._simuloidut = vanhat
+        self.group_rw = rw
+        return True
+
+    def comp_group_weight_table(self) -> pd.DataFrame:
+        '''
+        Ryhmien osuudet sukupuolensa väestöstä (%) ikäluokittain simuloinnissa ja väestössä sekä niistä seuraava paino
+        (väestö/simulointi). Osuudet lasketaan aina simuloiduista määristä, oli painotus päällä tai ei.
+        '''
+        elossa = np.asarray(self.galive if self.group_rw is None else self._simuloidut['galive'],dtype=float)
+        skaala = np.sum(self.empstats.get_demog_bygroup(),axis=1,keepdims=True)/np.maximum(1,np.sum(elossa,axis=1,keepdims=True))
+        sim,vaesto = elossa*skaala,self.empstats.get_demog_bygroup()
+        ika = self.min_age+np.arange(self.n_time)*self.timestep
+        rajat = [self.min_age]+list(range(25,81,5))+[self.max_age+1]
+        rivit = {}
+        for a,b in zip(rajat[:-1],rajat[1:]):
+            k = (ika>=a) & (ika<b) & (np.sum(elossa,axis=1)>0)
+            nimi = '{:.0f}-{:.0f}'.format(a,b-1) if b<=self.max_age else '{:.0f}-'.format(a)
+            rivi = {}
+            for g in range(6):
+                gr = slice(0,3) if g<3 else slice(3,6)
+                os = 100*np.sum(sim[k,g])/max(1e-9,np.sum(sim[k][:,gr]))
+                ov = 100*np.sum(vaesto[k,g])/max(1e-9,np.sum(vaesto[k][:,gr]))
+                r = '{}{}'.format('m' if g<3 else 'n',g%3)
+                rivi[r+' sim'],rivi[r+' väestö'],rivi[r+' paino'] = os,ov,ov/os if os>0 else np.nan
+            rivit[nimi] = rivi
+        return pd.DataFrame.from_dict(rivit,orient='index')
+
+    def remove_group_weights(self) -> bool:
+        '''
+        Palauttaa simuloidut arvot. Palauttaa True, jos painotus oli voimassa.
+        '''
+        if self.group_rw is None:
+            return False
+        for nimi,arvo in self._simuloidut.items():
+            setattr(self,nimi,arvo)
+        self.group_rw = None
+        self._simuloidut = None
+        return True
+
+    def set_group_scaling(self,paalla: bool=True) -> None:
+        '''
+        Ryhmäpainotus päälle tai pois, vaikuttaa heti myös jo ladattuihin tuloksiin
+        '''
+        self.group_scaling = paalla
+        if paalla:
+            self.apply_group_weights()
+        else:
+            self.remove_group_weights()
+
+    def get_group_rw(self) -> np.ndarray:
+        '''
+        Ryhmien suhteelliset painot (n_time,n_groups), ykkösiä ilman painotusta
+        '''
+        return np.ones((self.n_time,self.n_groups)) if self.group_rw is None else self.group_rw
+
+    def get_pop_weights(self,rows=None) -> np.ndarray:
+        '''
+        Henkilöiden suhteelliset painot (aika-askeleet rows, henkilöt); käytetään kertoimen demog/alive lisäksi
+        '''
+        rows = np.arange(self.n_time) if rows is None else np.asarray(rows)
+        if self.group_rw is None:
+            return np.ones((len(rows),self.popempstate.shape[1]),dtype=np.float32)
+        return self.group_rw[rows][:,self.infostats_group[:self.popempstate.shape[1],0].astype(int)].astype(np.float32)
 
     def get_scalex(self,gender=False,g=0):
         if gender:
@@ -4935,6 +5201,7 @@ class EpisodeStats():
 
         return vaikutus
 
+    @simuloiduin_painoin
     def get_vanhempainvapaat(self,skip=4,show=False,all=True,csv=None):
         '''
         Laskee vanhempainvapaalla olevien määrän outsider-mallia (Excel) varten, ilman työvoimassa olevia vanhempainvapailla olevia
@@ -4979,6 +5246,7 @@ class EpisodeStats():
         
         return ulkopuolella_m[::skip],ulkopuolella_n[::skip],tyovoimassa_m,tyovoimassa_n
 
+    @simuloiduin_painoin
     def get_muut(self,skip=4,show=False,csv=None):
         def get_apu(datax,skip=4):
             retu = datax[::skip]
