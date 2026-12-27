@@ -807,7 +807,7 @@ class Lifecycle():
 
     def run_results(self,steps=100,pop=1_000,rlmodel='acktr',
                save='saved/perusmalli',debug=False,simut='simut',results='results/simut_res',
-               stats='results/simut_stats',deterministic=True,train=True,predict=True,
+               stats='results/simut_stats',deterministic=False,train=True,predict=True,
                batch=1,cont=False,start_from=None,callback_minsteps=None,
                verbose=1,max_grad_norm=None,learning_rate=0.25,log_interval=10,
                learning_schedule='linear',vf=None,arch=None,gae_lambda=None,
@@ -902,7 +902,7 @@ class Lifecycle():
 
     def run_distrib(self,n=5,steps=100,pop=1_000,rlmodel='acktr',
                save='saved/distrib_base_',debug=False,simut='simut',results='results/distrib_',
-               deterministic=True,train=True,predict=True,batch=1,cont=False,
+               deterministic=False,train=True,predict=True,batch=1,cont=False,
                start_from=None,callback_minsteps=None,
                stats_results='results/distrib_stats',startn=None,verbose=1,
                learning_rate=0.25,learning_schedule='linear',log_interval=100,entcoef=None,nstep=None,normalize_advantage=None,head_mask=False,n_cpu=None):

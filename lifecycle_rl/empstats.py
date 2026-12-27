@@ -1583,7 +1583,7 @@ class Empstats():
         '''
         #demog2=self.get_demog()
         d1862 = self.comp_demog_agesum(18,62) #np.sum(demog2[self.map_age(18):self.map_age(63)])*self.timestep
-        aikuisia = self.comp_demog_agesum(18,90) # np.sum(np.sum(demog2))*self.timestep
+        aikuisia = self.comp_demog_agesum(18,self.max_age) # np.sum(np.sum(demog2))*self.timestep
 
         #h_to_v=1.0 / 1860.0
 

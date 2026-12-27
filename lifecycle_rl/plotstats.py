@@ -876,6 +876,7 @@ class PlotStats():
         plt.tight_layout()
         plt.show()
 
+        self.plot_tyoaika_lapset(figname = figname)
         self.plot_tyoaikavertailu(figname = figname)
 
         print('osa-aika','miehet',agg_pt[1,:])
@@ -884,6 +885,78 @@ class PlotStats():
         print('kokoaika','miehet',agg_ft[1,:])
         print('naiset',agg_ft[2,:])
         print('yht',agg_ft[0,:])
+
+    def comp_tyoaika_lapset(self) -> dict:
+        '''
+        Työssä olevien (tilat 1, 8, 9 ja 10) työaikajakauma miehille ja naisille lasten iän mukaan: kaikki, alle 3-vuotiaiden
+        ja alle 7-vuotiaiden lasten vanhemmat (alle 7-vuotiaat sisältävät alle 3-vuotiaat). Pariskunnan lapset ovat yhteisiä,
+        yksin asuvien lapset ovat naisen kotitaloudessa (comp_parent_masks). Henkilöt painotetaan ryhmäpainoin (get_pop_weights).
+
+        Palauttaa dictin (sukupuoli,ryhmä) -> (jakauma [%] työajoille 8,16,...,48 h, keskityöaika [h], työssä ryhmästä [%])
+        tai None, jos yksilötason tietoja ei ole tallennettu.
+        '''
+        e = self.episodestats
+        tarvitaan = ('infostats_pop_pt_act','infostats_pop_children_under3','infostats_pop_children_under7','infostats_pop_puoliso','infostats_group')
+        if not getattr(e,'save_pop',False) or any(getattr(e,nimi,None) is None for nimi in tarvitaan):
+            return None
+
+        emp = e.popempstate
+        paino = e.get_pop_weights()
+        # työaikaluokka 0-5: osa-aikatyössä (8,10) 8, 16 ja 24 h, kokoaikatyössä (1,9) 32, 40 ja 48 h; muut -1
+        luokka = np.where(np.isin(emp,[8,10]),0,np.where(np.isin(emp,[1,9]),3,-10))+e.infostats_pop_pt_act.astype(int)
+        elossa = (emp!=15) & (emp!=18) # ei kuollut eikä ulkomailla
+        vanhemmat = {'kaikki': (elossa[:,0::2],elossa[:,1::2])}
+        for nimi,ika in (('alle 3-v. lapsia',3),('alle 7-v. lapsia',7)):
+            m_yh,n_yh,pari = self.comp_parent_masks(ika)
+            vanhemmat[nimi] = (m_yh | pari,n_yh | pari)
+
+        tunnit = np.arange(8,49,8)
+        tulos = {}
+        for k,sukupuoli in enumerate(('miehet','naiset')):
+            lk,w = luokka[:,k::2],paino[:,k::2]
+            for nimi,maskit in vanhemmat.items():
+                mukana = maskit[k]
+                tyossa = mukana & (lk >= 0)
+                lkm = np.bincount(lk[tyossa],weights = w[tyossa],minlength = 6)
+                n = np.sum(lkm)
+                if n > 0:
+                    tulos[sukupuoli,nimi] = (100*lkm/n,np.sum(tunnit*lkm)/n,100*n/np.sum(w[mukana],dtype = float))
+                else:
+                    tulos[sukupuoli,nimi] = (np.full(6,np.nan),np.nan,np.nan)
+
+        return tulos
+
+    def plot_tyoaika_lapset(self,figname = None):
+        '''
+        Työaikajakauma lasten iän mukaan (comp_tyoaika_lapset): taulukko ja pylväskuvat miehet | naiset, joissa kaikki
+        työssä olevat sekä alle 3-vuotiaiden ja alle 7-vuotiaiden lasten vanhemmat.
+        '''
+        tulos = self.comp_tyoaika_lapset()
+        if tulos is None:
+            return
+
+        tunnit = np.arange(8,49,8)
+        rivit = [f'{h} h' for h in tunnit]+['ka [h]','työssä, % ryhmästä*']
+        df = pd.DataFrame({f'{sukupuoli}, {nimi}': np.append(osuus,[ka,tyossa]) for (sukupuoli,nimi),(osuus,ka,tyossa) in tulos.items()},index = rivit)
+        print('Työaikajakauma [%] työssä olevista lasten iän mukaan; alle 7-vuotiaat sisältävät alle 3-vuotiaat. * kaikki = 18-100-vuotiaat')
+        print(tabulate(df,headers = 'keys',tablefmt = 'psql',floatfmt = ',.1f'))
+
+        fig,axs = plt.subplots(1,2,figsize = (12,4.5),sharey = True)
+        ryhmat = ['kaikki','alle 3-v. lapsia','alle 7-v. lapsia']
+        for ax,sukupuoli in zip(axs,('miehet','naiset')):
+            for i,nimi in enumerate(ryhmat):
+                osuus,ka,_ = tulos[sukupuoli,nimi]
+                ax.bar(tunnit+2.3*(i-1),osuus,width = 2.3,label = f'{nimi}, ka {ka:.1f} h')
+            ax.set_title(f'Työaikajakauma lasten iän mukaan, {sukupuoli}')
+            ax.set_xticks(tunnit)
+            ax.set_xlabel(self.labels['Työaika [h]'])
+            ax.tick_params(labelleft = True)
+            ax.legend(fontsize = 8)
+        axs[0].set_ylabel('Osuus työssä olevista [%]')
+        plt.tight_layout()
+        if figname is not None:
+            plt.savefig(figname+'tyoaikajakauma_lapset.'+self.figformat,format = self.figformat)
+        plt.show()
 
     def plot_tyoaikavertailu(self,figname = None):
         '''
@@ -3319,16 +3392,16 @@ class PlotStats():
 
         return tyollisyysaste
 
-    def comp_parent_masks(self):
+    def comp_parent_masks(self,lapsen_ika = 18):
         '''
-        Lapsiperheiden vanhemmat (vähintään yksi alle 18v lapsi) miehille ja naisille. Pariskunnan lapset ovat
+        Lapsiperheiden vanhemmat (vähintään yksi alle lapsen_ika-vuotias lapsi; 3, 7 tai 18) miehille ja naisille. Pariskunnan lapset ovat
         yhteisiä; yksin asuvien lapset ovat naisen kotitaloudessa, ellei nainen ole kuollut (kuten add_v12:ssa).
         Palauttaa maskit (aika,henkilö): yksinhuoltajat m,n ja parisuhteessa olevat vanhemmat.
         '''
         emp = self.episodestats.popempstate
         m_alive = (emp[:,0::2]!=15) & (emp[:,0::2]!=18) # ei kuollut eikä ulkomailla
         n_alive = (emp[:,1::2]!=15) & (emp[:,1::2]!=18)
-        lapsia = self.episodestats.infostats_pop_children_under18[:,0::2]>0
+        lapsia = getattr(self.episodestats,f'infostats_pop_children_under{lapsen_ika}')[:,0::2]>0
         pari = (self.episodestats.infostats_pop_puoliso[:,0::2]>0) & m_alive & n_alive
 
         return lapsia & m_alive & ~n_alive & ~pari,lapsia & n_alive & ~pari,lapsia & pari
