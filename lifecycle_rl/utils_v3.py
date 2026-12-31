@@ -84,12 +84,65 @@ def make_env3(env_id, rank, kwargs, seed=None):
 
     return _init()
 
-def empirical_cdf(a):
-    # a is the data array
+def empirical_cdf(a,painot=None):
+    # a is the data array, painot: havaintojen painot (sama muoto) tai None
+    if painot is not None:
+        a,w = np.ravel(a),np.ravel(painot).astype(float)
+        jarj = np.argsort(a,kind='stable')
+        w = w[jarj]
+        return a[jarj],(np.cumsum(w)-w)/np.sum(w)
     x = np.sort(a,axis=None)
     y = np.arange(len(x))/float(len(x))
     
     return x,y
+
+class Jakauma(list):
+    '''
+    Lista havaintoja (esim. päättyneiden työttömyysjaksojen kestot), jonka rinnalla kulkevat havaintojen ryhmäpainot
+    (painot). Käyttäytyy kuten tavallinen lista, joten vanhat kutsut toimivat; kuviot lukevat painot jakauman_painot():lla.
+    '''
+    def __init__(self,arvot=(),painot=None):
+        super().__init__(arvot)
+        self.painot = [1.0]*len(self) if painot is None else list(painot)
+
+    def lisaa(self,arvo,paino):
+        self.append(arvo)
+        self.painot.append(paino)
+
+    def extend(self,muut):
+        muut = list(muut) if not isinstance(muut,Jakauma) else muut
+        self.painot.extend(jakauman_painot(muut))
+        super().extend(muut)
+
+def jakauman_painot(x) -> np.ndarray:
+    '''
+    Havaintojen painot; ykkösiä, jos x:llä ei ole painoja
+    '''
+    painot = getattr(x,'painot',None)
+    return np.ones(np.shape(x)) if painot is None else np.asarray(painot,dtype=float)
+
+def painotettu_keskiarvo(x,w=None) -> float:
+    '''
+    Keskiarvo painoilla w; NaN, jos havaintoja ei ole
+    '''
+    x = np.asarray(x,dtype=float)
+    w = jakauman_painot(x) if w is None else np.asarray(w,dtype=float)
+    s = np.sum(w)
+    return np.sum(x*w)/s if s>0 else np.nan
+
+def painotettu_mediaani(x,w) -> float:
+    '''
+    Mediaani painoilla w. Tasapainoilla sama kuin np.median (parillisella määrällä kahden keskimmäisen keskiarvo).
+    '''
+    x,w = np.ravel(x).astype(float),np.ravel(w).astype(float)
+    if len(x)<1:
+        return np.nan
+    jarj = np.argsort(x,kind='stable')
+    x,cw = x[jarj],np.cumsum(w[jarj])
+    k = min(np.searchsorted(cw,0.5*cw[-1]*(1-1e-12)),len(x)-1)
+    if k+1<len(x) and np.isclose(cw[k],0.5*cw[-1],rtol=1e-12,atol=0):
+        return 0.5*(x[k]+x[k+1])
+    return x[k]
     
 def print_html(html):
     display(HTML(html))

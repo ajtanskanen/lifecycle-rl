@@ -27,6 +27,7 @@ import fin_benefits
 from fin_benefits import Labels
 from scipy.stats import gaussian_kde
 from .utils_v3 import empirical_cdf,print_html,modify_offsettext,add_source,setup_EK_fonts,lineplot,add_label
+from .utils_v3 import jakauman_painot,painotettu_keskiarvo,painotettu_mediaani
 import timeit
 try:
     from IPython.display import display # taulukot notebookissa
@@ -35,6 +36,10 @@ except ImportError:
 
 
 #locale.setlocale(locale.LC_ALL, 'fi_FI')
+
+def histogrammi(x,bins,**kw):
+    '''np.histogram havaintojen ryhmäpainoilla (utils_v3.Jakauma); ilman painoja tavallinen lukumäärä'''
+    return np.histogram(x,bins = bins,weights = jakauman_painot(x),**kw)
 
 class PlotStats():
     def __init__(self,stats,timestep,n_time,n_emps,n_pop,env,minimal,min_age,max_age,min_retirementage,year = 2018,version = None,
@@ -1356,8 +1361,8 @@ class PlotStats():
         max_time = 50
         nn_time = int(np.round((max_time)*self.inv_timestep))+1
         x = np.linspace(0,max_time,nn_time)
-        scaled,x2 = np.histogram(emp_distrib,x)
-        scaled = scaled/max(1,len(emp_distrib))
+        scaled,x2 = histogrammi(emp_distrib,x)
+        scaled = scaled/max(1,np.sum(jakauman_painot(emp_distrib)))
         #ax.hist(emp_distrib)
         ax.bar(x2[1:-1],scaled[1:],align = 'center')
         plt.show()
@@ -1418,17 +1423,19 @@ class PlotStats():
             pens_distrib = ma.array(pd[self.map_age(age),:])
         else:
             pens_distrib = ma.array(pd[self.map_age(age),:],mask = mask[self.map_age(age),:])
+        paino = self.episodestats.get_pop_weights([self.map_age(age)])[0].astype(float)[~ma.getmaskarray(pens_distrib)] # ryhmäpainot
+        pens_distrib = pens_distrib.compressed()
         
         ax.set_xlabel('eläke [e/v]')
         ax.set_ylabel('freq')
         x = np.linspace(0,max_pen,51)
-        scaled,x2 = np.histogram(pens_distrib.compressed(),x)
+        scaled,x2 = np.histogram(pens_distrib,x,weights = paino)
         
-        scaled = scaled/max(1,pens_distrib.count())
+        scaled = scaled/max(1,np.sum(paino))
         ax.plot(x2[1:],scaled)
         axvcolor = 'gray'
         lstyle = '--'
-        ka = np.mean(pens_distrib)
+        ka = painotettu_keskiarvo(pens_distrib,paino)
         ax.axvline(x = ka,ls = lstyle,color = axvcolor)
         if plot_ke:
             arv = self.env.unwrapped.ben.laske_kansanelake(66,0/12,1,disability = True)*12
@@ -1447,11 +1454,11 @@ class PlotStats():
         max_time = 50
         nn_time = int(np.round((max_time)*self.inv_timestep))+1
         x = np.linspace(0,max_time,nn_time)
-        scaled,x2 = np.histogram(emp_distrib,x)
-        scaled = scaled/max(1,len(emp_distrib))
+        scaled,x2 = histogrammi(emp_distrib,x)
+        scaled = scaled/max(1,np.sum(jakauman_painot(emp_distrib)))
         x = np.linspace(0,max_time,nn_time)
-        scaled3,x3 = np.histogram(emp_distrib2,x)
-        scaled3 = scaled3/max(1,len(emp_distrib2))
+        scaled3,x3 = histogrammi(emp_distrib2,x)
+        scaled3 = scaled3/max(1,np.sum(jakauman_painot(emp_distrib2)))
 
         ax.plot(x3[1:-1],scaled3[1:],label = label1)
         ax.plot(x2[1:-1],scaled[1:],label = label2)
@@ -1472,12 +1479,12 @@ class PlotStats():
         max_time = 55
         nn_time = int(np.round((max_time)*self.inv_timestep))+1
         x = np.linspace(0,max_time,nn_time)
-        scaled0,x0 = np.histogram(emp_distrib,x)
+        scaled0,x0 = histogrammi(emp_distrib,x)
         if not tyollistyneet:
             scaled = scaled0
             x2 = x0
         else:
-            scaled,x2 = np.histogram(tyoll_distrib,x)
+            scaled,x2 = histogrammi(tyoll_distrib,x)
         jaljella = np.cumsum(scaled0[::-1])[::-1] # jäljellä olevien kumulatiivinen summa
         scaled = scaled/jaljella
 
@@ -1505,7 +1512,7 @@ class PlotStats():
         max_time = 50
         nn_time = int(np.round((max_time)*self.inv_timestep))+1
         x = np.array([0,500,1000,1500,2000,2500,3000,3500,4000,4500,5000,5500,6000,6500,7000,7500,8000,10000])*12
-        scaled1,x1 = np.histogram(basis_distrib1,x)
+        scaled1,x1 = histogrammi(basis_distrib1,x)
         scaled1 = scaled1 / np.sum(scaled1)
 
         y = np.empty((2027,17))
@@ -1515,7 +1522,7 @@ class PlotStats():
         y[2024] = np.array([0.0,0.0,0.0500,0.1300,0.2100,0.2000,0.1500,0.0900,0.0500,0.0400,0.0200,0.0100,0.0100,0.0100,0.0,0.0,0.0100])
 
         if basis_distrib2 is not None:
-            scaled2,x2 = np.histogram(basis_distrib2,x)
+            scaled2,x2 = histogrammi(basis_distrib2,x)
 
         ax_line = None
         if fig is None: # oma kuva: vasemmalle pylväät, oikealle samat tiedot viivoina
@@ -1568,9 +1575,9 @@ class PlotStats():
         max_time = 50
         nn_time = int(np.round((max_time)*self.inv_timestep))+1
         x = np.linspace(0,max_time,nn_time)
-        scaled0_1,x0_1 = np.histogram(emp_distrib1,x)
+        scaled0_1,x0_1 = histogrammi(emp_distrib1,x)
         scaled1 = scaled0_1
-        scaled_tyoll1,x2_1 = np.histogram(tyoll_distrib1,x)
+        scaled_tyoll1,x2_1 = histogrammi(tyoll_distrib1,x)
 
         jaljella = np.cumsum(scaled0_1[::-1])[::-1] # jäljellä olevien summa
         scaled1 = scaled0_1/jaljella
@@ -1585,9 +1592,9 @@ class PlotStats():
         x_kyyra,y_kyyra,x_korpela,y_korpela,x_korpela2,y_korpela2 = self.empstats.get_reempt_data()
 
         if emp_distrib2 is not None:
-            scaled0_2,x0_2 = np.histogram(emp_distrib2,x)
+            scaled0_2,x0_2 = histogrammi(emp_distrib2,x)
             scaled2 = scaled0_2
-            scaled_tyoll2,x2_2 = np.histogram(tyoll_distrib2,x)
+            scaled_tyoll2,x2_2 = histogrammi(tyoll_distrib2,x)
             jaljella2 = np.cumsum(scaled0_2[::-1])[::-1] # jäljellä olevien summa
             scaled2 = scaled2/jaljella2
             jaljella_tyoll2 = np.cumsum(scaled0_2[::-1])[::-1] # jäljellä olevien summa
@@ -1699,9 +1706,9 @@ class PlotStats():
         max_time = 4
         nn_time = int(np.round((max_time)*self.inv_timestep))+1
         x = np.linspace(-max_time,0,nn_time)
-        scaled0_1,x0_1 = np.histogram(emp_distrib1,x)
+        scaled0_1,x0_1 = histogrammi(emp_distrib1,x)
         scaled1 = scaled0_1
-        scaled_tyoll1,x2_1 = np.histogram(tyoll_distrib1,x)
+        scaled_tyoll1,x2_1 = histogrammi(tyoll_distrib1,x)
 
         jaljella1 = np.cumsum(scaled0_1[::-1])[::-1] # jäljellä olevien summa
         scaled1 = scaled1/jaljella1
@@ -1711,9 +1718,9 @@ class PlotStats():
         x_kyyra,y_kyyra,x_korpela,y_korpela,x_korpela2,y_korpela2 = self.empstats.get_reempt_data()
 
         if emp_distrib2 is not None:
-            scaled0_2,x0_2 = np.histogram(emp_distrib2,x)
+            scaled0_2,x0_2 = histogrammi(emp_distrib2,x)
             scaled2 = scaled0_2
-            scaled_tyoll,x2_2 = np.histogram(tyoll_distrib,x)
+            scaled_tyoll,x2_2 = histogrammi(tyoll_distrib,x)
 
             jaljella2 = np.cumsum(scaled0_2[::-1])[::-1] # jäljellä olevien summa
             scaled2 = scaled2/jaljella2
@@ -1747,22 +1754,22 @@ class PlotStats():
         x = np.linspace(0,max_time,nn_time)
 
         # data1
-        scaled01,x0 = np.histogram(emp_distrib1,x)
+        scaled01,x0 = histogrammi(emp_distrib1,x)
         if not tyollistyneet:
             scaled1 = scaled01
             x1 = x0
         else:
-            scaled1,x1 = np.histogram(tyoll_distrib1,x)
+            scaled1,x1 = histogrammi(tyoll_distrib1,x)
         jaljella1 = np.cumsum(scaled01[::-1])[::-1] # jäljellä olevien summa
         scaled1 = scaled1/jaljella1
 
         # data2
-        scaled02,x0 = np.histogram(emp_distrib2,x)
+        scaled02,x0 = histogrammi(emp_distrib2,x)
         if not tyollistyneet:
             scaled2 = scaled02
             x2 = x0
         else:
-            scaled2,x2 = np.histogram(tyoll_distrib2,x)
+            scaled2,x2 = histogrammi(tyoll_distrib2,x)
 
         x_kyyra,y_kyyra,x_korpela,y_korpela,x_korpela2,y_korpela2 = self.empstats.get_reempt_data()
 
@@ -1803,12 +1810,12 @@ class PlotStats():
         nn_time = int(np.round((max_time)*self.inv_timestep))+1
         x = np.linspace(0,max_time,nn_time)
 
-        scaled1,xv1 = np.histogram(unemp_distrib,bins = x,density = True)
+        scaled1,xv1 = histogrammi(unemp_distrib,x,density = True)
         density1 = scaled1 * (x[1]-x[0])
         #scaled = scaled/np.sum(unemp_distrib)
 
         if unemp_distrib2 is not None:
-            scaled2,xv2 = np.histogram(unemp_distrib2,bins = x,density = True)
+            scaled2,xv2 = histogrammi(unemp_distrib2,x,density = True)
             density2 = scaled2 * (x[1]-x[0])
             #scaled2 = scaled2/np.sum(unemp_distrib2)
         else:
@@ -1837,7 +1844,7 @@ class PlotStats():
         if all:
             fig,ax = plt.subplots()
             for t in range(1,self.n_time-1,5):
-                scaled,x = np.histogram(self.episodestats.infostats_pop_wage[t,:]/self.timestep,bins = bins)
+                scaled,x = np.histogram(self.episodestats.infostats_pop_wage[t,:]/self.timestep,bins = bins,weights = self.episodestats.get_pop_weights([t])[0])
                 x2 = 0.5*(x[1:]+x[0:-1])
                 ax.plot(x2,scaled,label = t)
             plt.legend()
@@ -1850,7 +1857,7 @@ class PlotStats():
             else:
                 fig,ax = plt.subplots()
                 for t1 in range(t,t+n,1):
-                    scaled,x = np.histogram(self.episodestats.infostats_pop_wage[t1,:]/self.timestep,bins = bins)
+                    scaled,x = np.histogram(self.episodestats.infostats_pop_wage[t1,:]/self.timestep,bins = bins,weights = self.episodestats.get_pop_weights([t1])[0])
                     x2 = 0.5*(x[1:]+x[0:-1])
                     ax.plot(x2,scaled,label = t1)
                 plt.legend()
@@ -1862,10 +1869,10 @@ class PlotStats():
         pareittain rinnakkain (plot_pair). Vaatii save_pop-datan.
         '''
 
-        def kuva(ax,sal,ika,m,p = None,palkka = None):
-            '''Kokoaikatyön vuosipalkan jakauma ikävuonna ika; havainto, jos annettu.'''
-            ax.hist(sal[:m],bins = 50 if palkka is not None else 100,density = True,label = 'malli')
-            ave = np.mean(sal[:m])/12
+        def kuva(ax,sal,w,ika,p = None,palkka = None):
+            '''Kokoaikatyön vuosipalkan jakauma ikävuonna ika ryhmäpainoilla w; havainto, jos annettu.'''
+            ax.hist(sal,bins = 50 if palkka is not None else 100,density = True,weights = w,label = 'malli')
+            ave = painotettu_keskiarvo(sal,w)/12
             if palkka is not None:
                 palave = np.sum(palkka*p)/12/np.sum(palkka)
                 ax.plot(p,palkka/sum(palkka)/(p[1]-p[0]),label = 'havainto')
@@ -1875,10 +1882,10 @@ class PlotStats():
             ax.set_xlabel('palkka [e/v]')
             ax.legend(fontsize = 8)
 
-        def cdf_kuva(sal,ika,m,p,palkka):
+        def cdf_kuva(sal,w,ika,p,palkka):
             '''Kertymäfunktio lineaarisella | log-log-asteikolla.'''
             pal = np.cumsum(palkka)/np.sum(palkka)
-            m_x,m_y = empirical_cdf(sal[:m])
+            m_x,m_y = empirical_cdf(sal,painot = w)
             def piirra(ax,loglog):
                 f = ax.loglog if loglog else ax.plot
                 f(m_x,m_y,label = 'malli')
@@ -1954,15 +1961,6 @@ class PlotStats():
         #g_r = [0.77,1.0,1.23]
         data_range = np.arange(self.min_age,self.max_age)
 
-        sal20 = np.zeros((n,1))
-        sal25 = np.zeros((n,1))
-        sal30 = np.zeros((n,1))
-        sal40 = np.zeros((n,1))
-        sal50 = np.zeros((n,1))
-        sal60 = np.zeros((n,1))
-        sal65 = np.zeros((n,1))
-        sal = np.zeros((n,self.max_age))
-
         # palkkajakaumat vuodelta 2018
         if self.year in [2018]:
             p = np.arange(700,17500,100)*12.5
@@ -1977,63 +1975,29 @@ class PlotStats():
             palkka30 = np.array([1.0,2.0,3.0,8.5,12.1,22.9,15.8,21.8,52.3,98.2,295.3,392.8,646.7,951.4,1240.5,1364.5,1486.1,1965.2,1908.9,1729.5,1584.8,1460.6,1391.6,1551.9,1287.6,1379.0,1205.6,1003.6,1051.6,769.9,680.5,601.2,552.0,548.3,404.5,371.0,332.7,250.0,278.2,202.2,204.4,149.8,176.7,149.0,119.6,76.8,71.4,56.3,75.9,76.8,58.2,50.2,46.8,48.9,30.1,32.2,28.8,31.1,45.5,41.2,36.5,18.1,11.6,8.5,10.2,4.3,13.5,12.3,4.9,13.9,5.4,5.9,7.4,14.1,9.6,8.4,11.5,0.0,3.3,9.0,5.2,5.0,3.1,7.4,2.0,4.0,4.1,14.0,2.0,3.0,1.0,0.0,6.2,2.0,1.2,2.0,1.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0])
             palkka50 = np.array([2.0,3.1,2.4,3.9,1.0,1.0,11.4,30.1,29.3,34.3,231.9,341.9,514.4,724.0,1076.8,1345.2,1703.0,1545.8,1704.0,1856.1,1805.4,1608.1,1450.0,1391.4,1338.5,1173.2,1186.3,1024.8,1105.6,963.0,953.0,893.7,899.8,879.5,857.0,681.5,650.5,579.2,676.8,498.0,477.5,444.3,409.1,429.0,340.5,297.2,243.1,322.5,297.5,254.1,213.1,249.3,212.1,212.8,164.4,149.3,158.6,157.4,154.1,112.7,93.4,108.4,87.3,86.7,82.0,115.9,66.9,84.2,61.4,43.7,58.1,40.9,73.9,50.0,51.6,25.7,43.2,48.2,43.0,32.6,21.6,22.4,36.3,28.3,19.4,21.1,21.9,21.5,19.2,15.8,22.6,9.3,14.0,22.4,14.0,13.0,11.9,18.7,7.3,21.6,9.5,11.2,12.0,18.2,12.9,2.2,10.7,6.1,11.7,7.6,1.0,4.7,8.5,6.4,3.3,4.6,1.2,3.7,5.8,1.0,1.0,1.0,1.0,3.2,1.2,3.1,2.2,2.3,2.1,1.1,2.0,2.1,2.2,4.6,2.2,1.0,1.0,1.0,0.0,3.0,1.2,0.0,8.2,3.0,1.0,1.0,2.1,1.2,3.2,1.0,5.2,1.1,5.2,1.0,1.2,2.3,1.0,3.1,1.0,1.0,1.1,1.6,1.1,1.1,1.0,1.0,1.0,1.0])
 
-        m20 = 0
-        m25 = 0
-        m30 = 0
-        m40 = 0
-        m50 = 0
-        m60 = 0
-        m65 = 0
+        e = self.episodestats
+        pw = e.get_pop_weights().astype(float) # ryhmäpainot (aika,henkilö)
+
+        def otos(ika,tilat):
+            '''Tiloissa tilat olevien vuosipalkat iässä ika ja henkilöiden ryhmäpainot.'''
+            t = self.map_age(ika)
+            m = np.isin(e.popempstate[t],tilat)
+            return np.asarray(e.infostats_pop_wage[t,m],dtype = float)/self.timestep,pw[t,m]
+
+        sal20,w20 = otos(20,[1])
+        sal25,w25 = otos(25,[1])
+        sal30,w30 = otos(30,[1])
+        sal40_v,w40 = otos(40,[1])
+        sal50,w50 = otos(50,[1])
+        sal60,w60 = otos(60,[1])
+        sal65,w65 = otos(65,[1,9])
+
+        # kokoaikatyössä olevien keskipalkka iän mukaan
+        kokoaika = np.isin(e.popempstate[:self.n_time-2],[1,9])*pw[:self.n_time-2]
         salx = np.zeros((self.n_time+2,1))
-        saln = np.zeros((self.n_time+2,1))
-        salgx = np.zeros((self.n_time+2,self.n_groups))
-        salgn = np.zeros((self.n_time+2,self.n_groups))
-        salx_m = np.zeros((self.n_time+2,1))
-        saln_m = np.zeros((self.n_time+2,1))
-        salx_f = np.zeros((self.n_time+2,1))
-        saln_f = np.zeros((self.n_time+2,1))
-        for k in range(self.episodestats.n_pop):
-            g = int(self.episodestats.infostats_group[k,0])
-            for t in range(self.n_time-2):
-                if self.episodestats.popempstate[t,k] in {1,9}: # 9,8,10
-                    wage = self.episodestats.infostats_pop_wage[t,k]/self.timestep
-                    salx[t] = salx[t]+wage
-                    saln[t] = saln[t]+1
-                    salgx[t,g] = salgx[t,g]+wage
-                    salgn[t,g] = salgn[t,g]+1
-                    
-            if self.episodestats.popempstate[self.map_age(20),k] in {1}:
-                sal20[m20] = self.episodestats.infostats_pop_wage[self.map_age(20),k]/self.timestep
-                m20 = m20+1
-            if self.episodestats.popempstate[self.map_age(25),k] in {1}:
-                sal25[m25] = self.episodestats.infostats_pop_wage[self.map_age(25),k]/self.timestep
-                m25 = m25+1
-            if self.episodestats.popempstate[self.map_age(30),k] in {1}:
-                sal30[m30] = self.episodestats.infostats_pop_wage[self.map_age(30),k]/self.timestep
-                m30 = m30+1
-            if self.episodestats.popempstate[self.map_age(40),k] in {1}:
-                sal40[m40] = self.episodestats.infostats_pop_wage[self.map_age(40),k]/self.timestep
-                m40 = m40+1
-            if self.episodestats.popempstate[self.map_age(50),k] in {1}:
-                sal50[m50] = self.episodestats.infostats_pop_wage[self.map_age(50),k]/self.timestep
-                m50 = m50+1
-            if self.episodestats.popempstate[self.map_age(60),k] in {1}:
-                sal60[m60] = self.episodestats.infostats_pop_wage[self.map_age(60),k]/self.timestep
-                m60 = m60+1
-            if self.episodestats.popempstate[self.map_age(65),k] in set([1,9]):
-                sal65[m65] = self.episodestats.infostats_pop_wage[self.map_age(65),k]/self.timestep
-                m65 = m65+1
+        nx = np.sum(kokoaika,axis = 1)
+        salx[:self.n_time-2,0] = np.sum(kokoaika*e.infostats_pop_wage[:self.n_time-2],axis = 1)/self.timestep/np.where(nx>0,nx,1.0)
 
-        salx_f = np.sum(salgx[:,3:6],axis = 1)
-        saln_f = np.sum(salgn[:,3:6],axis = 1)
-        salx_m = np.sum(salgx[:,0:3],axis = 1)
-        saln_m = np.sum(salgn[:,0:3],axis = 1)
-
-        salx = salx/np.maximum(1,saln)
-        salgx = salgx/np.maximum(1,salgn)
-        salx_f = salx_f/np.maximum(1,saln_f)
-        salx_m = salx_m/np.maximum(1,saln_m)
-        
         alivemask = self.episodestats.get_alivemask() 
         wdata = ma.array(self.episodestats.infostats_pop_wage/self.timestep,mask = alivemask) # vuositasolle kuten salx
 
@@ -2044,14 +2008,14 @@ class PlotStats():
         wdata2 = ma.array(self.episodestats.infostats_pop_wage/self.timestep,mask = workmask)
             
         # kertymäfunktiot: lineaarinen | log-log
-        cdf_kuva(sal20,20,m20,p,palkka20)
-        cdf_kuva(sal25,25,m25,p,palkka25)
-        cdf_kuva(sal30,30,m30,p,palkka30)
-        cdf_kuva(sal50,50,m50,p,palkka50)
+        cdf_kuva(sal20,w20,20,p,palkka20)
+        cdf_kuva(sal25,w25,25,p,palkka25)
+        cdf_kuva(sal30,w30,30,p,palkka30)
+        cdf_kuva(sal50,w50,50,p,palkka50)
 
         # jakaumat pareittain (40, 60 ja 65: ei havaintoa)
-        jakaumat = [(sal20,20,m20,p,palkka20),(sal25,25,m25,p,palkka25),(sal30,30,m30,p,palkka30),(sal40,40,m40),
-                    (sal50,50,m50,p,palkka50),(sal60,60,m60),(sal65,65,m65)]
+        jakaumat = [(sal20,w20,20,p,palkka20),(sal25,w25,25,p,palkka25),(sal30,w30,30,p,palkka30),(sal40_v,w40,40),
+                    (sal50,w50,50,p,palkka50),(sal60,w60,60),(sal65,w65,65)]
         for k in range(0,len(jakaumat),2):
             vasen = jakaumat[k]
             oikea = jakaumat[k+1] if k+1 < len(jakaumat) else None
@@ -2078,14 +2042,13 @@ class PlotStats():
         # Lähtötiedot: ympäristön palkkaprofiilit ryhmittäin (Wages_v3: palkkaprosessin odotusarvo iän mukaan,
         # säännöllisen työajan eli 40 h:n palkka). Mallin maksettu palkka sisältää työaikavalinnan (kokoaikatyössä
         # 32/40/48 h) ja wage reductionin, joten vertailuun lasketaan myös 40 h:n palkka = maksettu / työaikakerroin.
-        e = self.episodestats
         envu = getattr(self.env,'unwrapped',self.env)
         wages = getattr(envu,'wages_main',None)
         prof = None
         if wages is not None and getattr(wages,'year',None) == self.year and np.ndim(getattr(wages,'palkat_ika_miehet',None)) == 2:
             prof = np.vstack([wages.palkat_ika_miehet,wages.palkat_ika_naiset]) # (6, aika), ryhmät 0-5
         tilat = [1,9] # kokoaikatyö, vanhuuseläke + kokoaikatyö (kuten yllä)
-        T = salgx.shape[0]
+        T = salx.shape[0]
         nt = min(T,e.popempstate.shape[0])
         x_t = self.min_age+np.arange(T)*self.timestep
         S = e.popempstate[:nt]
@@ -2109,6 +2072,8 @@ class PlotStats():
                 salpaid[:nt,g] = np.sum(np.where(mg,Wy,0.0),axis = 1)/n_g[:nt,g]
                 if W40 is not None:
                     sal40[:nt,g] = np.sum(np.where(mg,W40,0.0),axis = 1)/n_g[:nt,g]
+        rw_g = np.ones((T,self.n_groups)) # ryhmien painot
+        rw_g[:nt] = e.get_group_rw()[:nt]
         min_n = 20 # pienemmät solut jätetään piirtämättä
         salpaid[(n_g < min_n) | ~(salpaid > 0)] = np.nan # 18,0-vuotiaiden ensimmäisellä jaksolla palkka on 0
         sal40[(n_g < min_n) | ~(sal40 > 0)] = np.nan
@@ -2121,15 +2086,15 @@ class PlotStats():
 
         def painotettu(y,gs):
             '''Ryhmien arvojen keskiarvo painotettuna kunkin iän työllisten ryhmärakenteella.'''
-            n = n_g[:,gs]
+            n = n_g[:,gs]*rw_g[:,gs]
             with np.errstate(divide = 'ignore',invalid = 'ignore'):
-                return np.nansum(np.nan_to_num(y[:,gs])*n,axis = 1)/np.where(np.sum(n,axis = 1) >= min_n,np.sum(n,axis = 1),np.nan)
+                return np.nansum(np.nan_to_num(y[:,gs])*n,axis = 1)/np.where(np.sum(n_g[:,gs],axis = 1) >= min_n,np.sum(n,axis = 1),np.nan)
         vanha_havainto = not interpol # 2018-2020 havaittu ikäprofiili; myöhemmille vuosille vain paikkadata
 
         # keskipalkka: kaikki | sukupuolittain
         def keskipalkka(ax):
-            ax.plot(data_range,ma.mean(wdata[::4,:],axis = 1),label = 'malli, elossa')
-            ax.plot(data_range,ma.mean(wdata2[::4,:],axis = 1),label = 'malli, ei eläkkeellä')
+            ax.plot(data_range,ma.average(wdata[::4,:],axis = 1,weights = pw[::4,:]),label = 'malli, elossa')
+            ax.plot(data_range,ma.average(wdata2[::4,:],axis = 1,weights = pw[::4,:]),label = 'malli, ei eläkkeellä')
             ax.plot(data_range,salx[::4],label = 'malli, kokoaikatyössä')
             if W40 is not None:
                 ax.plot(x_t,painotettu(sal40,list(range(self.n_groups))),label = 'malli, kokoaikatyössä, 40 h')
@@ -2227,6 +2192,8 @@ class PlotStats():
 
         salx = np.zeros((self.episodestats.n_pop*self.n_time,1))
         saln = 0
+        painot = np.zeros((self.episodestats.n_pop*self.n_time,1))
+        rw = self.episodestats.get_group_rw()
         salgx = np.zeros((self.n_groups,self.episodestats.n_pop*self.n_time))
         salgn = np.zeros(self.n_groups,dtype = int)
         for k in range(self.episodestats.n_pop):
@@ -2234,6 +2201,7 @@ class PlotStats():
                 wage = self.episodestats.infostats_pop_wage[t,k]
                 if self.episodestats.popempstate[t,k] in {1} and wage>minwage: # 9,8,10
                     salx[saln] = wage
+                    painot[saln] = rw[t,int(self.episodestats.infostats_group[k,0])]
                     saln += 1
                     g = int(self.episodestats.infostats_group[k,0])
                     m = int(salgn[g])
@@ -2244,14 +2212,14 @@ class PlotStats():
         mm = a*minwage/(a-1)
         fig,ax = plt.subplots()
         pscale = minwage**(-(a/(a+1)))
-        count, bins, _ = ax.hist(salx[:saln], 200, density = True,log = True)
+        count, bins, _ = ax.hist(salx[:saln,0], 200, density = True,log = True,weights = painot[:saln,0])
         px = np.linspace(minwage,1_000_000,200)
         rv = pareto(a)
 #        vals = rv.pdf(px*pscale)
         vals = rv.pdf(px/minwage)
         ax.plot(px,vals, linewidth = 1, color = 'r')
         med = (rv.median())*minwage
-        med_data = np.median(salx[:saln])
+        med_data = painotettu_mediaani(salx[:saln],painot[:saln])
         ax.set_xlim([0,1_000_000])
         plt.title(f'pareto {med:.0f} data {med_data:.0f}')
         plt.show()
@@ -2273,7 +2241,7 @@ class PlotStats():
         if all:
             fig,ax = plt.subplots()
             for t in range(1,self.n_time-1,5):
-                scaled,x = np.histogram(self.episodestats.poprewstate[t,:])
+                scaled,x = np.histogram(self.episodestats.poprewstate[t,:],weights = self.episodestats.get_pop_weights([t])[0])
                 x2 = 0.5*(x[1:]+x[0:-1])
                 ax.plot(x2,scaled,label = t)
             plt.legend()
@@ -2286,7 +2254,7 @@ class PlotStats():
             else:
                 fig,ax = plt.subplots()
                 for t in range(t,t+10,1):
-                    scaled,x = np.histogram(self.episodestats.poprewstate[t,:])
+                    scaled,x = np.histogram(self.episodestats.poprewstate[t,:],weights = self.episodestats.get_pop_weights([t])[0])
                     x2 = 0.5*(x[1:]+x[0:-1])
                     ax.plot(x2,scaled,label = t)
                 plt.legend()
@@ -2324,11 +2292,11 @@ class PlotStats():
         nn_time = int(np.round((max_time)*self.inv_timestep))+1
         x = np.linspace(-max_time,0,nn_time)
 
-        scaled1,xv1 = np.histogram(unemp_distrib,bins = x,density = True)
+        scaled1,xv1 = histogrammi(unemp_distrib,x,density = True)
         density1 = scaled1 * (x[1]-x[0])
 
         if unemp_distrib2 is not None:
-            scaled2,xv2 = np.histogram(unemp_distrib2,bins = x,density = True)
+            scaled2,xv2 = histogrammi(unemp_distrib2,x,density = True)
             density2 = scaled2 * (x[1]-x[0])
             
         fig,ax = plt.subplots()
@@ -2349,14 +2317,14 @@ class PlotStats():
         nn_time = int(np.round((max_time)*self.inv_timestep))+1
         x = np.linspace(self.timestep,max_time,nn_time)
         
-        print('{} keskikesto {} v {} keskikesto {} v'.format(label1,np.mean(unemp_distrib1),label2,np.mean(unemp_distrib2)))
+        print('{} keskikesto {} v {} keskikesto {} v'.format(label1,painotettu_keskiarvo(unemp_distrib1),label2,painotettu_keskiarvo(unemp_distrib2)))
         print('Skaalaamaton {} lkm {} v {} lkm {} v'.format(label1,len(unemp_distrib1),label2,len(unemp_distrib2)))
         print('Skaalaamaton {} työtpäiviä yht {} v {} työtpäiviä yht {} v'.format(label1,np.sum(unemp_distrib1),label2,np.sum(unemp_distrib2)))
         #scaled = scaled/np.sum(unemp_distrib)
-        scaled1,x1 = np.histogram(unemp_distrib1,x)
+        scaled1,x1 = histogrammi(unemp_distrib1,x)
         scaled1 = scaled1/np.sum(scaled1)
 
-        scaled2,x1 = np.histogram(unemp_distrib2,x)
+        scaled2,x1 = histogrammi(unemp_distrib2,x)
         scaled2 = scaled2/np.sum(scaled2)
         fig,ax = plt.subplots()
         if not diff:
@@ -3373,18 +3341,19 @@ class PlotStats():
         if abroad is not None:
             suomessa &= emp!=abroad
         pari = self.episodestats.infostats_pop_puoliso[:,henkilot]>0
+        pw = self.episodestats.get_pop_weights()[:,henkilot]
 
-        return self.comp_mask_empratios(emp,suomessa & ~pari),self.comp_mask_empratios(emp,suomessa & pari)
+        return self.comp_mask_empratios(emp,suomessa & ~pari,pw),self.comp_mask_empratios(emp,suomessa & pari,pw)
 
-    def comp_mask_empratios(self,emp,mask):
+    def comp_mask_empratios(self,emp,mask,pw):
         '''
         Työllisyysaste iän mukaan niille pop-datan henkilöille, joille mask (aika,henkilö) on tosi. Kuolleet ja
         ulkomailla asuvat (tilastotila ABROAD) jäävät pois; ulkomailla asuvien parisuhdetietoa ei kirjata, joten
-        muuten he näkyisivät työttöminä sinkkuina.
+        muuten he näkyisivät työttöminä sinkkuina. pw: henkilöiden ryhmäpainot (aika,henkilö), get_pop_weights().
         '''
-        states = np.arange(self.episodestats.empstate.shape[1])[:,None,None]
-        on_tilassa = np.moveaxis(emp[None,:,:]==states,0,-1) # (aika,henkilö,tila)
-        lkm = np.sum(on_tilassa & mask[:,:,None],axis = 1)
+        T,N = emp.shape[0],self.episodestats.empstate.shape[1]
+        solu = np.arange(T)[:,None]*N+emp.astype(int)
+        lkm = np.bincount(solu.ravel(),weights = (mask*pw).ravel(),minlength = T*N).reshape(T,N) # painotettu määrä tiloittain
         pois = [s for s in (15,getattr(self.episodestats,'ABROAD',None)) if s is not None and s < lkm.shape[1]]
         alive = np.sum(np.delete(lkm,pois,axis = 1),axis = 1,keepdims = True)
         with np.errstate(divide = 'ignore',invalid = 'ignore'):
@@ -3421,15 +3390,18 @@ class PlotStats():
         emp_m,emp_n = self.episodestats.popempstate[:,0::2],self.episodestats.popempstate[:,1::2]
         yh_m,yh_n,pari = self.comp_parent_masks()
         emp_kaikki = np.concatenate((emp_m,emp_n),axis = 1)
+        pw = self.episodestats.get_pop_weights()
+        pw_m,pw_n = pw[:,0::2],pw[:,1::2]
+        pw_kaikki = np.concatenate((pw_m,pw_n),axis = 1)
         havainto,havainto_m,havainto_n = [self.empstats.emp_stats_family(g = g) for g in (0,2,1)]
-        line, = axes[0].plot(x,self.comp_mask_empratios(emp_kaikki,np.concatenate((yh_m,yh_n),axis = 1)),label = label_yh)
+        line, = axes[0].plot(x,self.comp_mask_empratios(emp_kaikki,np.concatenate((yh_m,yh_n),axis = 1),pw_kaikki),label = label_yh)
         self.plot_family_stat(axes[0],havainto['yksinhuoltajat'],label_yh,line.get_color())
-        line, = axes[0].plot(x,self.comp_mask_empratios(emp_kaikki,np.concatenate((pari,pari),axis = 1)),label = label_pari)
+        line, = axes[0].plot(x,self.comp_mask_empratios(emp_kaikki,np.concatenate((pari,pari),axis = 1),pw_kaikki),label = label_pari)
         self.plot_family_stat(axes[0],havainto['parit_lapsia'],label_pari,line.get_color())
         # miesyksinhuoltajia on vain, jos nainen on kuollut, joten heitä ei piirretä erikseen
-        axes[1].plot(x,self.comp_mask_empratios(emp_n,yh_n),color = 'black',ls = '--',label = '{} {}'.format(self.labels['Naiset'],label_yh))
-        axes[1].plot(x,self.comp_mask_empratios(emp_n,pari),color = 'black',label = '{} {}'.format(self.labels['Naiset'],label_pari))
-        axes[1].plot(x,self.comp_mask_empratios(emp_m,pari),color = 'darkgray',label = '{} {}'.format(self.labels['Miehet'],label_pari))
+        axes[1].plot(x,self.comp_mask_empratios(emp_n,yh_n,pw_n),color = 'black',ls = '--',label = '{} {}'.format(self.labels['Naiset'],label_yh))
+        axes[1].plot(x,self.comp_mask_empratios(emp_n,pari,pw_n),color = 'black',label = '{} {}'.format(self.labels['Naiset'],label_pari))
+        axes[1].plot(x,self.comp_mask_empratios(emp_m,pari,pw_m),color = 'darkgray',label = '{} {}'.format(self.labels['Miehet'],label_pari))
         self.plot_family_stat(axes[1],havainto_n['yksinhuoltajat'],'{} {}'.format(self.labels['Naiset'],label_yh),'black',ls = '-.')
         self.plot_family_stat(axes[1],havainto_n['parit_lapsia'],'{} {}'.format(self.labels['Naiset'],label_pari),'black')
         self.plot_family_stat(axes[1],havainto_m['parit_lapsia'],'{} {}'.format(self.labels['Miehet'],label_pari),'darkgray')
@@ -4329,13 +4301,15 @@ class PlotStats():
 
         emp = self.episodestats.popempstate
         alive = (emp != 15) & (emp != 18) # ei kuollut eikä ulkomailla
+        pw = self.episodestats.get_pop_weights().astype(float)[:pn.shape[0]] # ryhmäpainot (aika,henkilö)
         x = np.linspace(self.min_age,self.max_age,self.n_time)
         x = x[:pn.shape[0]]
 
         def masked_mean(mask):
             n = np.sum(mask,axis = 1)
-            s = np.sum(np.where(mask,pn,0.0),axis = 1)
-            return np.where(n >= 20,s/np.maximum(n,1),np.nan) # alle 20 havainnon pisteet pois
+            w = np.sum(mask*pw,axis = 1)
+            s = np.sum(np.where(mask,pn,0.0)*pw,axis = 1)
+            return np.where(n >= 20,s/np.where(w > 0,w,1.0),np.nan) # alle 20 havainnon pisteet pois
 
         groups = {'Työssä (koko- ja osa-aika)': [1,10],
                   'Työtön (ansio, putki, tmtuki)': [0,4,13],
@@ -4359,8 +4333,9 @@ class PlotStats():
         men = (g < 3)[None,:]
         women = (g >= 3)[None,:]
         work = np.isin(emp,[1,10])
-        sd = np.array([np.std(pn[t,alive[t,:]]) if np.sum(alive[t,:]) >= 20 else np.nan for t in range(pn.shape[0])])
         m_all = masked_mean(alive)
+        sd = np.sqrt(np.sum(np.where(alive,(pn-np.nan_to_num(m_all)[:,None])**2,0.0)*pw,axis = 1)/np.maximum(np.sum(alive*pw,axis = 1),1e-9))
+        sd = np.where(np.isnan(m_all),np.nan,sd)
         ax.fill_between(x,m_all-sd,m_all+sd,color = 'gray',alpha = 0.2,label = 'Kaikki ±1 sd')
         ax.plot(x,masked_mean(alive & men),'b-',label = 'Miehet')
         ax.plot(x,masked_mean(alive & women),'r-',label = 'Naiset')
@@ -4441,49 +4416,52 @@ class PlotStats():
             print(f'{funktio}: ei saajia')
             return
         v = ar[recv]
+        pw = self.episodestats.get_pop_weights().astype(float)[:ar.shape[0],:ar.shape[1]] # ryhmäpainot (aika,henkilö)
+        w = pw[recv]
         at_min = np.abs(ar-minimi) <= tol
         below = recv & (ar < minimi-tol)
-        n_all = np.sum(recv)
-        share_min = np.sum(at_min & recv)/n_all
-        share_below = np.sum(below)/n_all
-        euro_min = np.sum(ar[at_min & recv])/np.sum(v)
+        n_all = np.sum(w)
+        share_min = np.sum(pw[at_min & recv])/n_all
+        share_below = np.sum(pw[below])/n_all
+        euro_min = np.sum(ar[at_min & recv]*pw[at_min & recv])/np.sum(v*w)
+        ka = painotettu_keskiarvo(v,w)
 
-        print(f'{monikko}: {n_all} henkilö-neljännestä, keskiarvo {np.mean(v):.0f} €/kk, mediaani {np.median(v):.0f} €/kk')
+        print(f'{monikko}: {len(v)} simuloitua henkilö-neljännestä, keskiarvo {ka:.0f} €/kk, mediaani {painotettu_mediaani(v,w):.0f} €/kk')
         print(f'Vähimmäismäärä {minimi:.2f} €/kk: {100*share_min:.1f} % saajista, {100*euro_min:.1f} % euroista')
         print(f'Alle vähimmäismäärän (palkka vähentää): {100*share_below:.1f} % saajista')
         pst = getattr(self.episodestats,'popempstate',None)
         if pst is not None:
             st = pst[:ar.shape[0],:ar.shape[1]]
             in0 = (st == ilman_rahaa[0])
-            print(f'{ilman_rahaa[1]}: {100*np.sum(in0 & ~recv)/max(1,np.sum(in0)):.1f} % neljänneksistä')
+            print(f'{ilman_rahaa[1]}: {100*np.sum(pw[in0 & ~recv])/max(1e-9,np.sum(pw[in0])):.1f} % neljänneksistä')
             for tila,tnimi in tilat:
                 r = recv & (st == tila)
                 if np.any(r):
-                    print(f'  {tnimi}: {np.sum(r)} neljännestä, keskiarvo {np.mean(ar[r]):.0f} €/kk, vähimmäismääräisiä {100*np.mean(np.abs(ar[r]-minimi) <= tol):.1f} %')
+                    print(f'  {tnimi}: {np.sum(r)} neljännestä, keskiarvo {painotettu_keskiarvo(ar[r],pw[r]):.0f} €/kk, vähimmäismääräisiä {100*painotettu_keskiarvo(np.abs(ar[r]-minimi) <= tol,pw[r]):.1f} %')
 
         fig,axs = plt.subplots(1,2,figsize = (14,5))
         ax = axs[0]
         top = np.percentile(v,99.5)
         bins = np.arange(0,top+50,50)
-        ax.hist(v[v > minimi+tol],bins = bins,color = 'tab:blue',alpha = 0.8,label = 'Ansiosidonnainen')
-        ax.hist(v[np.abs(v-minimi) <= tol],bins = bins,color = 'tab:red',alpha = 0.9,
+        ax.hist(v[v > minimi+tol],bins = bins,weights = w[v > minimi+tol],color = 'tab:blue',alpha = 0.8,label = 'Ansiosidonnainen')
+        ax.hist(v[np.abs(v-minimi) <= tol],bins = bins,weights = w[np.abs(v-minimi) <= tol],color = 'tab:red',alpha = 0.9,
                 label = f'Vähimmäismäärä ({100*share_min:.1f} % saajista)')
         if np.any(v < minimi-tol):
-            ax.hist(v[v < minimi-tol],bins = bins,color = 'tab:gray',alpha = 0.8,
+            ax.hist(v[v < minimi-tol],bins = bins,weights = w[v < minimi-tol],color = 'tab:gray',alpha = 0.8,
                     label = f'Alle vähimmäismäärän ({100*share_below:.1f} %)')
         ax.axvline(minimi,color = 'k',ls = '--',lw = 1)
         ax.set_xlabel(f'{nimi}, €/kk')
         ax.set_ylabel('Henkilö-neljänneksiä')
-        ax.set_title(f'{genetiivi} jakauma (ka {np.mean(v):.0f} €/kk)')
+        ax.set_title(f'{genetiivi} jakauma (ka {ka:.0f} €/kk)')
         ax.legend(fontsize = 8)
 
         ax = axs[1]
         x = np.linspace(self.min_age,self.max_age,self.n_time)[:ar.shape[0]]
-        n_t = np.sum(recv,axis = 1)
-        ok = n_t >= 20 # alle 20 havainnon pisteet pois
-        sh_min = np.where(ok,np.sum(at_min & recv,axis = 1)/np.maximum(n_t,1),np.nan)
-        sh_below = np.where(ok,np.sum(below,axis = 1)/np.maximum(n_t,1),np.nan)
-        mean_t = np.where(ok,np.sum(ar*recv,axis = 1)/np.maximum(n_t,1),np.nan)
+        ok = np.sum(recv,axis = 1) >= 20 # alle 20 havainnon pisteet pois
+        n_t = np.where(ok,np.sum(recv*pw,axis = 1),1.0)
+        sh_min = np.where(ok,np.sum((at_min & recv)*pw,axis = 1)/n_t,np.nan)
+        sh_below = np.where(ok,np.sum(below*pw,axis = 1)/n_t,np.nan)
+        mean_t = np.where(ok,np.sum(ar*recv*pw,axis = 1)/n_t,np.nan)
         ax.plot(x,100*sh_min,'r-',label = 'Vähimmäismääräisiä, % saajista')
         if np.any(below):
             ax.plot(x,100*sh_below,color = 'gray',label = 'Alle vähimmäismäärän, % saajista')
@@ -4563,8 +4541,12 @@ class PlotStats():
         #    print(k,np.mean(wr[self.map_age(30):self.map_age(60),k]))
         gen_red_m = np.sum(np.sum(wr_g[:,:,0:3]*e.gempstate[:,:,0:3],axis = 2),axis = 1)[:,None]/np.maximum(1,np.sum(e.galive[:,0:3],axis = 1))[:,None]
         gen_red_w = np.sum(np.sum(wr_g[:,:,3:6]*e.gempstate[:,:,3:6],axis = 2),axis = 1)[:,None]/np.maximum(1,np.sum(e.galive[:,3:6],axis = 1))[:,None]
-        wr_m = np.mean(wr_g[:,:,0:3],axis = 2)
-        wr_w = np.mean(wr_g[:,:,3:6],axis = 2)
+        def tilaka(g0):
+            '''Sukupuolen keskiarvo tiloittain: ryhmien keskiarvot painotettuina tilassa olevien määrällä.'''
+            n = e.gempstate[:,:,g0:g0+3]
+            n_s = np.sum(n,axis = 2)
+            return np.sum(wr_g[:,:,g0:g0+3]*n,axis = 2)/np.where(n_s > 0,n_s,1.0)
+        wr_m,wr_w = tilaka(0),tilaka(3)
         yl = 'wage-reduction tilassa'
 
         self.plot_pair(lambda ax: self.plot_y(gen_red,label = 'kaikki',y2 = gen_red_w,label2 = 'naiset',y3 = gen_red_m,label3 = 'miehet',
@@ -5382,8 +5364,19 @@ class PlotStats():
             self.plot_compare_virrat(tyot_virta,tyot_virta2,min_time = 55,max_time = 64,virta_label = 'tm-Työttömyys',label1 = label1,label2 = label2)
 
 
+    def emtr_havainnot(self,emtr,paino = None):
+        '''
+        Maskaamattomat havainnot ilman NaN-arvoja ja niiden painot
+        '''
+        nc = ma.masked_where(np.isnan(emtr), emtr)
+        w = np.ones(nc.shape) if paino is None else np.asarray(paino,dtype = float)
+        return nc.compressed(),w[~ma.getmaskarray(nc)]
+
     def plot_density(self,emtr,figname = None,etla_x_emtr = None,etla_emtr = None,xlabel = 'EMTR',foretitle = 'in all states:',
-                     text_in_title=True,plot_mean=True,bins=101,ax=None):
+                     text_in_title=True,plot_mean=True,bins=101,ax=None,paino=None):
+        '''
+        Jakauma; paino: havaintojen ryhmäpainot (sama muoto kuin emtr), None = kaikki yhtä suuria
+        '''
         axvcolor = 'gray'
         lstyle = '--'
         if ax is None:
@@ -5391,18 +5384,18 @@ class PlotStats():
             noshow = False
         else:
             noshow = True
-        nc = ma.masked_where(np.isnan(emtr), emtr).compressed()
+        nc,w = self.emtr_havainnot(emtr,paino)
         bins = np.arange(-0.5,100.5,2)
         bins2 = np.arange(-0.5,100.5,1)
-        ax.hist(nc,density = True,bins = bins)
+        ax.hist(nc,density = True,bins = bins,weights = w)
         ax.set_xlabel(xlabel)
         ax.set_ylabel('Density')
 
         if nc.shape[0]>0:
-            counts, bins = np.histogram(nc,bins = bins,range = (-0.5,100.5))
+            counts, bins = np.histogram(nc,bins = bins,range = (-0.5,100.5),weights = w)
             #plt.stairs(counts/nc.shape[0], bins)
-            ka = np.nanmean(nc)
-            med = ma.median(nc)
+            ka = painotettu_keskiarvo(nc,w)
+            med = painotettu_mediaani(nc,w)
             ax.set_xlabel(xlabel)
             ax.set_ylabel('Density')
             if etla_emtr is not None:
@@ -5416,7 +5409,7 @@ class PlotStats():
         else:
             plt.title(f'{foretitle}')
         ax.set_xlim(0,100)
-        prop = np.count_nonzero(nc>80)/max(1,nc.shape[0])*100
+        prop = np.sum(w[nc>80])/max(1e-9,np.sum(w))*100
         print(f'{foretitle} loukussa (80 %) {prop}')        
 
         if not noshow:
@@ -5433,6 +5426,7 @@ class PlotStats():
         maxt = self.map_age(64)
         #emtr_tilat = set([0,1,4,7,8,9,10,13]) # include 14?
         emtr_tilat = set(self.episodestats.emtr_states())
+        paino = self.episodestats.get_pop_weights()[1:maxt,:].ravel() # ryhmäpainot
         
         etla_x_ptr,etla_ptr,etla_x_emtr,etla_emtr = self.empstats.get_emtr()
 
@@ -5448,11 +5442,11 @@ class PlotStats():
 
         # emtr
         emtr = ma.ravel(ma.array(self.episodestats.infostats_pop_emtr[1:maxt,:],mask = alivemask[1:maxt,:]))
-        self.plot_density(emtr,etla_x_emtr = etla_x_emtr,etla_emtr = etla_emtr,text_in_title=False,plot_mean=False,bins=51,ax=ax1)
+        self.plot_density(emtr,etla_x_emtr = etla_x_emtr,etla_emtr = etla_emtr,text_in_title=False,plot_mean=False,bins=51,ax=ax1,paino = paino)
 
         # ptr
         tvax = ma.ravel(ma.array(self.episodestats.infostats_pop_tva[1:maxt,:],mask = alivemask[1:maxt,:]))
-        self.plot_density(tvax,etla_x_emtr = etla_x_ptr,etla_emtr = etla_ptr,xlabel = 'PTR',text_in_title=False,plot_mean=False,bins=51,ax=ax2)
+        self.plot_density(tvax,etla_x_emtr = etla_x_ptr,etla_emtr = etla_ptr,xlabel = 'PTR',text_in_title=False,plot_mean=False,bins=51,ax=ax2,paino = paino)
 
     def plot_emtr(self,figname = None):
         axvcolor = 'gray'
@@ -5460,6 +5454,7 @@ class PlotStats():
         maxt = self.map_age(64)
         #emtr_tilat = set([0,1,4,7,8,9,10,13]) # include 14?
         emtr_tilat = set(self.episodestats.emtr_states())
+        paino = self.episodestats.get_pop_weights()[1:maxt,:].ravel() # ryhmäpainot
         
         etla_x_ptr,etla_ptr,etla_x_emtr,etla_emtr = self.empstats.get_emtr()
 
@@ -5477,7 +5472,7 @@ class PlotStats():
 
         #alivemask = (self.episodestats.popempstate not in emtr_tilat) # pois kuolleet
         emtr = ma.ravel(ma.array(self.episodestats.infostats_pop_emtr[1:maxt,:],mask = alivemask[1:maxt,:]))
-        self.plot_density(emtr,figname = figname,etla_x_emtr = etla_x_emtr,etla_emtr = etla_emtr)
+        self.plot_density(emtr,figname = figname,etla_x_emtr = etla_x_emtr,etla_emtr = etla_emtr,paino = paino)
 
         #fig,ax = plt.subplots()
         #ax.set_xlabel('EMTR')
@@ -5491,35 +5486,35 @@ class PlotStats():
         for k in emtr_tilat:
             mask = self.episodestats.get_empstatemask(k) #(self.episodestats.popempstate != k) 
             emtr = ma.ravel(ma.array(self.episodestats.infostats_pop_emtr[1:maxt,:],mask = mask[1:maxt,:]))
-            self.plot_density(emtr,figname = figname,etla_x_emtr = etla_x_emtr,etla_emtr = etla_emtr,foretitle = f'state {k}')
+            self.plot_density(emtr,figname = figname,etla_x_emtr = etla_x_emtr,etla_emtr = etla_emtr,foretitle = f'state {k}',paino = paino)
 
         print_html('<h2>PTR</h2>')
 
         tvax = ma.ravel(ma.array(self.episodestats.infostats_pop_tva[1:maxt,:],mask = alivemask[1:maxt,:]))
-        self.plot_density(tvax,figname = figname,etla_x_emtr = etla_x_ptr,etla_emtr = etla_ptr,foretitle = f'kaikki',xlabel = 'PTR')
+        self.plot_density(tvax,figname = figname,etla_x_emtr = etla_x_ptr,etla_emtr = etla_ptr,foretitle = f'kaikki',xlabel = 'PTR',paino = paino)
 
         for k in emtr_tilat:
             #mask = (self.episodestats.popempstate != k) 
             mask = self.episodestats.get_empstatemask(k)
             tvax = ma.ravel(ma.array(self.episodestats.infostats_pop_tva[1:maxt,:],mask = mask[1:maxt,:]))
-            self.plot_density(tvax,figname = figname,etla_x_emtr = etla_x_ptr,etla_emtr = etla_ptr,foretitle = f'state {k}',xlabel = 'PTR')
+            self.plot_density(tvax,figname = figname,etla_x_emtr = etla_x_ptr,etla_emtr = etla_ptr,foretitle = f'state {k}',xlabel = 'PTR',paino = paino)
 
         mask = self.episodestats.get_empstatemask(10)*self.episodestats.get_empstatemask(1)
         #mask = (self.episodestats.popempstate != 10)*(self.episodestats.popempstate != 1)
         #mask1 = (self.episodestats.popempstate != 1)
         #mask = ma.mask_or(mask10,mask1) # miehet pois        
         tvax = ma.ravel(ma.array(self.episodestats.infostats_pop_tva[1:maxt,:],mask = mask[1:maxt,:]))
-        self.plot_density(tvax,figname = figname,etla_x_emtr = etla_x_ptr,etla_emtr = etla_ptr,foretitle = f'työssä (1,10)',xlabel = 'PTR')
-        nc = ma.masked_where(np.isnan(tvax), tvax).compressed()
-        prop = np.count_nonzero(nc>80)/max(1,nc.shape[0])*100
+        self.plot_density(tvax,figname = figname,etla_x_emtr = etla_x_ptr,etla_emtr = etla_ptr,foretitle = f'työssä (1,10)',xlabel = 'PTR',paino = paino)
+        nc,w = self.emtr_havainnot(tvax,paino)
+        prop = np.sum(w[nc>80])/max(1e-9,np.sum(w))*100
         print(f'työssä: työttömyysloukussa (80 %) {prop}')
 
         for k in emtr_tilat:
             #mask = (self.episodestats.popempstate != k) 
             mask = self.episodestats.get_empstatemask(k)
             tvax = ma.ravel(ma.array(self.episodestats.infostats_pop_tva[1:maxt,:],mask = mask[1:maxt,:]))
-            nc = ma.masked_where(np.isnan(tvax), tvax).compressed()
-            prop = np.count_nonzero(nc>80)/max(1,nc.shape[0])*100
+            nc,w = self.emtr_havainnot(tvax,paino)
+            prop = np.sum(w[nc>80])/max(1e-9,np.sum(w))*100
             print(f'{k}: työttömyysloukussa (80 %) {prop}')
 
 #         for k in emtr_tilat:

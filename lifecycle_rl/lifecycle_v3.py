@@ -689,6 +689,79 @@ class Lifecycle():
    
     def load_sim(self,load=None):
         self.episodestats.load_sim(load)
+
+    @staticmethod
+    def paivita_intensiteetit(vuodet=range(2018,2027),tulokset='results/results_PPO_SBX_{vuosi}_combined',
+                              muut='muut{vuosi}.csv',datafile=None,kohde=None):
+        '''
+        Päivittää v12-mallin siirtymäintensiteetit simulointituloksista, sama kuin muistikirja konversio_v12.ipynb:
+          (1) laskee jokaisen vuoden tuloksista vanhempainvapaa- ja sairauspäivärahaosuudet (get_muut) csv-tiedostoihin
+          (2) kopioi osuudet intensiteettidata.xlsx:ään (paivita_muut_data)
+          (3) laskee intensiteetit ja kirjoittaa ne tiedostoon econogym/gym_unemployment/envs/intensities_v12.py
+
+        Kutsutaan run20xxsbx-ajojen lopussa hakemistossa fitting/v12 (./v12_runner.py --intensities); ei tarvitse
+        Lifecycle-oliota. Käyttää kaikkien vuosien viimeisimpiä simulointituloksia.
+        Python-ympäristössä pitää olla openpyxl:
+            python -c "from lifecycle_rl import Lifecycle; Lifecycle.paivita_intensiteetit()"
+
+        Lähtötiedot tarkistetaan ennen laskentaa. Excel-tiedostoa muutetaan kopiossa, joka korvaa alkuperäisen vasta,
+        kun intensiteetit on kirjoitettu, joten virhe ei jätä tiedostoja puolivalmiiksi. Uudet intensiteetit tulevat
+        voimaan seuraavaksi käynnistettävissä ajoissa.
+
+        vuodet: kaikki intensities_v12.py:n vuodet (2027- käyttää viimeisen vuoden taulukoita)
+        tulokset, muut: tulos- ja csv-tiedostojen nimet, {vuosi} korvataan vuodella
+        datafile, kohde: intensiteettidata.xlsx ja intensities_v12.py, oletuksena econogymin tiedostot
+        Palauttaa kirjoitetun intensiteettitiedoston polun.
+        '''
+        import datetime
+        import shutil
+        try:
+            from gym_unemployment.envs.intensity import intensiteetit_v12
+        except ModuleNotFoundError as e:
+            raise ModuleNotFoundError(f'paivita_intensiteetit: {e}. Python-ympäristössä pitää olla openpyxl.') from e
+
+        vuodet = list(vuodet)
+        datafile = intensiteetit_v12.DATAFILE if datafile is None else os.path.abspath(datafile)
+        kohde = intensiteetit_v12.INTENSITIES_FILE if kohde is None else os.path.abspath(kohde)
+        lukko = os.path.join(os.path.dirname(datafile),'~$'+os.path.basename(datafile)) # Excelin lukkotiedosto
+
+        def tarkista_excel():
+            if os.path.exists(lukko):
+                raise RuntimeError(f'{datafile} on auki Excelissä: sulje se ja aja rutiini uudelleen')
+
+        tarkista_excel()
+        puuttuu = [t for t in (tulokset.format(vuosi=y) for y in vuodet) if not os.path.exists(t)]
+        if puuttuu:
+            raise FileNotFoundError('tulostiedostot puuttuvat: '+', '.join(puuttuu))
+
+        cc = Lifecycle(env='unemployment-v12',minimal=False,mortality=True,perustulo=False,library=4,silent=True)
+        cc.episodestats.set_group_scaling(False) # get_muut käyttää simuloituja osuuksia ilman ryhmäpainoja
+        for y in vuodet:
+            tiedosto = tulokset.format(vuosi=y)
+            aika = datetime.datetime.fromtimestamp(os.path.getmtime(tiedosto)).strftime('%d.%m.%Y klo %H.%M')
+            print(f'{y}: {tiedosto}, simuloitu {aika}')
+            cc.load_sim(tiedosto)
+            cc.episodestats.get_muut(csv=muut.format(vuosi=y))
+
+        tarkista_excel()
+        muokattu = os.path.getmtime(datafile)
+        kopio = datafile[:-len('.xlsx')]+f'_{os.getpid()}.xlsx' # oma kopio, jos kaksi ajoa päättyy yhtä aikaa
+        try:
+            shutil.copy2(datafile,kopio)
+            for y in vuodet:
+                intensiteetit_v12.paivita_muut_data(y,muut.format(vuosi=y),datafile=kopio)
+            laskenta = intensiteetit_v12.Intensiteetit(datafile=kopio,ulkopuoliset_opiskelijoiksi=True)
+            tarkista_excel()
+            if os.path.getmtime(datafile) != muokattu:
+                raise RuntimeError(f'{datafile} muuttui laskennan aikana: aja rutiini uudelleen')
+            laskenta.kirjoita_intensities(vuodet,tiedosto=kohde)
+            os.replace(kopio,datafile)
+        finally:
+            if os.path.exists(kopio):
+                os.remove(kopio)
+        print('päivitetty',datafile)
+
+        return kohde
    
     def run_optimize_x(self,target,results,n,startn=0,averaged=True):
         self.episodestats.run_optimize_x(target,results,n,startn=startn,averaged=averaged)

@@ -26,7 +26,7 @@ from tqdm import tqdm_notebook as tqdm
 from . empstats import Empstats
 from fin_benefits import Labels
 from scipy.stats import gaussian_kde,norm
-from .utils_v3 import empirical_cdf,print_html,modify_offsettext,NpEncoder
+from .utils_v3 import empirical_cdf,print_html,modify_offsettext,NpEncoder,Jakauma
 from datetime import datetime
 
 
@@ -2418,11 +2418,12 @@ class EpisodeStats():
         resident = (emp != 15) & (emp != self.ABROAD)
         partnered = resident & resident[:,np.arange(n) ^ 1] & (self.infostats_pop_puoliso[:,:n] > 0)
         out = {}
+        pw = self.get_pop_weights(np.flatnonzero(rows))[:,:n].astype(float)
         for nimi,ryhma in (('ulk',imm),('suom',~imm)):
-            asuu = (resident & ryhma[None,:])[rows].sum()
-            pari = (partnered & ryhma[None,:])[rows]
+            asuu = np.sum((resident & ryhma[None,:])[rows]*pw)
+            pari = (partnered & ryhma[None,:])[rows]*pw
             out[nimi+'_parisuhteessa'] = pari.sum()/max(1,asuu)
-            out[nimi+'_puoliso_ulk'] = (pari & imm_partner[None,:]).sum()/max(1,pari.sum())
+            out[nimi+'_puoliso_ulk'] = np.sum(pari*imm_partner[None,:])/max(1,pari.sum())
         return out
 
     def add_initial_state_v12(self,n: int,emp: int,p_tila: int,g: int,p_g: int,puoliso: int = 0,t0: int = 0,age: float = None) -> None:
@@ -3541,7 +3542,9 @@ class EpisodeStats():
 
     def comp_total_reward(self,discounted=True,discountfactor=None):
         if not discounted:
-            total_reward = np.sum(self.rewstate)
+            # simuloitu summa: mallin tavoitefunktiota ei painoteta väestön ryhmärakenteella
+            rewstate = self.rewstate if self.group_rw is None else self._simuloidut.get('rewstate',self.rewstate)
+            total_reward = np.sum(rewstate)
             rr=total_reward/self.n_pop
         else:
             rr=self.comp_realoptimrew(discountfactor) #total_reward/self.n_pop
@@ -3715,12 +3718,13 @@ class EpisodeStats():
         if self.infostats_pop_puoliso.shape[1]<10:
             print('infostats_pop_puoliso.shape',self.infostats_pop_puoliso.shape,'incorrect')
             return
+        rw = self.get_group_rw()
         for t in range(self.n_time):
             for k in range(0,self.n_pop,2):
                 if self.infostats_pop_puoliso[t,k]>0 and self.popempstate[t,k] not in (15,self.ABROAD):
-                    m_g=self.infostats_group[k]
-                    p_g=self.infostats_group[k+1]-3
-                    spouse_g[m_g,p_g] += 1
+                    m_g=int(self.infostats_group[k,0])
+                    p_g=int(self.infostats_group[k+1,0])-3
+                    spouse_g[m_g,p_g] += 0.5*(rw[t,m_g]+rw[t,p_g+3]) # pariskunnalla puolisoiden painojen keskiarvo
 
         spouse_g /= np.sum(spouse_g)
 
@@ -4604,8 +4608,15 @@ class EpisodeStats():
         - ryhmittäiset muuttujat: ryhmän paino, kokonaissummat ryhmien painotettuina summina
         - tiloittaiset muuttujat ilman ryhmätietoa: paino henkilötiedoista (save_pop), muuten tilassa olevien
           keskimääräinen paino (likimääräinen); veroissa ja tuloissa summa sovitetaan ryhmistä laskettuun summaan
-        - ennallaan: palkkiot, työuran pituus ja kesto tilassa (stat_tyoura, time_in_state), kassanjasen, humancapital
-          ja muuttovirrat (stat_immigrated, stat_emigrated, stat_returned)
+        - siirtymät, muuttovirrat, lapsiperheet ja yksinhuoltajat sekä palkkiot tiloittain (rewstate) henkilötiedoista;
+          siirtymän paino on henkilön paino lähtötilassa edellisellä askeleella, muuttajan paino muuttohetkellä ja
+          pariskunnan paino puolisoiden painojen keskiarvo. Ilman henkilötietoja siirtymissä käytetään lähtötilan
+          keskimääräistä painoa, ja muuttovirrat ja palkkiot jäävät ennalleen
+        - kesto tilassa (time_in_state) henkilötiedoista. Työuran pituutta ja vanhuuseläkeiän jälkeistä työttömyyttä
+          ei ole tallessa henkilöittäin, joten niiden tilakeskiarvoja korjataan henkilön tilahistoriasta lasketulla
+          vastaavalla ajalla (likimääräinen)
+        - ennallaan: kassanjasen ja humancapital, joista on tallessa vain kokonaissumma, sekä mallin tavoitefunktio
+          (poprewstate, comp_total_reward)
 
         Vain v12, jonka ryhmät ovat koulutusryhmiä. Palauttaa True, jos painotus tehtiin.
         '''
@@ -4658,9 +4669,12 @@ class EpisodeStats():
             hw = rw[:,self.infostats_group[:self.popempstate.shape[1],0].astype(int)]
             solu = (np.arange(T)[:,None]*N+self.popempstate.astype(int)).ravel()
         def tilapaino(pop):
-            if not hlot or not on(pop,self.popempstate.shape):
-                return fs
-            x = np.nan_to_num(np.asarray(getattr(self,pop),dtype=float))
+            '''pop: henkilötason muuttujan nimi tai taulukko (aika,henkilö)'''
+            if isinstance(pop,str):
+                if not hlot or not on(pop,self.popempstate.shape):
+                    return fs
+                pop = getattr(self,pop)
+            x = np.nan_to_num(np.asarray(pop,dtype=float))
             a = np.bincount(solu,weights=x.ravel(),minlength=T*N).reshape(T,N)
             b = np.bincount(solu,weights=(x*hw).ravel(),minlength=T*N).reshape(T,N)
             return np.where(a>1e-9,b/np.where(a>1e-9,a,1.0),fs)
@@ -4700,18 +4714,59 @@ class EpisodeStats():
                 aseta('infostats_ove',self.infostats_ove+np.sum(self.infostats_ove_g*gemp0*(rw-1.0)[:,None,:],axis=2))
             else:
                 aseta('infostats_ove',self.infostats_ove*fs)
+        if hlot:
+            S = self.popempstate.astype(int)
+            # palkkiot voivat olla negatiivisia, joten lisätään painotuksen muutos eikä käytetä summien suhdetta
+            if on('rewstate',(T,N)) and on('poprewstate',S.shape):
+                lisa = np.bincount(solu,weights=(np.nan_to_num(self.poprewstate.astype(float))*(hw-1.0)).ravel(),minlength=T*N)
+                aseta('rewstate',self.rewstate+lisa.reshape(T,N))
+            # tilakeskiarvot: kesto tilassa, työuran pituus ja työttömyys vanhuuseläkeiän jälkeen
+            ika = self.min_age+np.arange(T)[:,None]*self.timestep
+            tyoura = np.cumsum(np.isin(S,[1,5,6,8,9,10,14]),axis=0)
+            tyoton_ra = np.cumsum(np.isin(S,[0,4,13]) & (ika>=self.min_retirementage),axis=0)
+            for nimi,pop in (('time_in_state','stat_unemp_len'),('stat_tyoura',tyoura),('stat_unemp_after_ra',tyoton_ra)):
+                if on(nimi,(T,N)):
+                    aseta(nimi,getattr(self,nimi)*tilapaino(pop)/np.where(fs>0,fs,1.0))
         # virrat: lähtötilan paino edellisellä askeleella
-        fs1 = np.vstack([fs[:1],fs[:-1]])
-        for nimi in ('siirtyneet','pysyneet'):
-            if on(nimi,(T,N)):
-                aseta(nimi,getattr(self,nimi)*fs1)
+        if hlot and on('siirtyneet_det',(T,N,N)):
+            pari = ((np.arange(1,T)[:,None]*N+S[:-1])*N+S[1:]).ravel()
+            v = np.bincount(pari,minlength=T*N*N).reshape(T,N,N)
+            p = np.bincount(pari,weights=hw[:-1].ravel(),minlength=T*N*N).reshape(T,N,N)
+            fs1 = np.where(v>0,p/np.maximum(1,v),1.0) # siirtyneiden keskimääräinen paino (aika,lähtötila,kohdetila)
+        else:
+            fs1 = np.vstack([fs[:1],fs[:-1]])[:,:,None]*np.ones(N)
         if on('siirtyneet_det',(T,N,N)):
-            aseta('siirtyneet_det',self.siirtyneet_det*fs1[:,:,None])
-        # yksinhuoltajat ovat (puolison kuolemaa lukuun ottamatta) naisia; parit pysyvät ennallaan
+            vanha = self.siirtyneet_det
+            aseta('siirtyneet_det',vanha*fs1)
+            if on('siirtyneet',(T,N)): # sama kuin siirtyneet_det:n summa kohdetilojen yli
+                aseta('siirtyneet',self.siirtyneet+np.sum(vanha*(fs1-1.0),axis=2))
+        elif on('siirtyneet',(T,N)):
+            aseta('siirtyneet',self.siirtyneet*fs1[:,:,0])
+        if on('pysyneet',(T,N)):
+            aseta('pysyneet',self.pysyneet*np.einsum('tkk->tk',fs1))
+        if hlot:
+            # muuttajat muuttohetken painolla (tapahtumat kuten add_initial_state_v12:ssa ja add_abroad:ssa)
+            ulk = S==self.ABROAD
+            for nimi,m in (('stat_immigrated',(S[1:]!=15) & (S[:-1]==15)),('stat_emigrated',ulk[1:] & ~ulk[:-1]),
+                           ('stat_returned',(S[1:]!=15) & ~ulk[1:] & ulk[:-1])):
+                if on(nimi,(T,1)):
+                    lkm = np.sum(m,axis=1)
+                    aseta(nimi,getattr(self,nimi)*np.append(1.0,np.where(lkm>0,np.sum(m*hw[1:],axis=1)/np.maximum(1,lkm),1.0))[:,None])
+        # yksinhuoltajat ja lapsiperheet
         if on('infostats_yksinhuoltaja',(T,1)) and on('infostats_lapsiperheita',(T,1)):
-            lisa = self.infostats_yksinhuoltaja*(naiset-1.0)
-            aseta('infostats_yksinhuoltaja',self.infostats_yksinhuoltaja+lisa)
-            aseta('infostats_lapsiperheita',self.infostats_lapsiperheita+lisa)
+            if hlot and on('infostats_pop_puoliso',S.shape) and on('infostats_pop_children_under18',S.shape):
+                paikalla = (S!=15) & (S!=self.ABROAD)
+                m,n = paikalla[:,0::2],paikalla[:,1::2]
+                pm,pn = self.infostats_pop_puoliso[:,0::2]>0,self.infostats_pop_puoliso[:,1::2]>0
+                lapsia = self.infostats_pop_children_under18[:,0::2]>0
+                wm,wn = hw[:,0::2]-1.0,hw[:,1::2]-1.0
+                # samat ehdot kuin add_v12:ssa; mies on yksinhuoltaja vain, jos puoliso on kuollut
+                yh = np.sum((lapsia & m & ~pm & (S[:,1::2]==15))*wm+(lapsia & n & ~pn)*wn,axis=1,keepdims=True)
+                parit = np.sum((lapsia & m & pm)*np.where(n,0.5*(wm+wn),wm)+(lapsia & n & pn & (S[:,0::2]==15))*wn,axis=1,keepdims=True)
+            else: # yksinhuoltajat ovat (puolison kuolemaa lukuun ottamatta) naisia; parit pysyvät ennallaan
+                yh,parit = self.infostats_yksinhuoltaja*(naiset-1.0),0.0
+            aseta('infostats_yksinhuoltaja',self.infostats_yksinhuoltaja+yh)
+            aseta('infostats_lapsiperheita',self.infostats_lapsiperheita+yh+parit)
         if N > self.ABROAD:
             for nimi in ('stat_abroad','stat_tyoelake_abroad','stat_taxes_abroad'):
                 if on(nimi,(T,1)):
@@ -5648,6 +5703,7 @@ class EpisodeStats():
         keskikesto = np.zeros((5,5)) # 20-29, 30-39, 40-49, 50-59, 60-69, vastaa TYJin tilastoa
         n = np.zeros(5)
 
+        pw = self.get_pop_weights() # ryhmäpainot (aika,henkilö)
         for k in range(self.n_pop):
             for t in range(1,self.n_time):
                 age=self.min_age+t*self.timestep
@@ -5657,20 +5713,20 @@ class EpisodeStats():
                         if l is None:
                             continue
 
-                        n[l] += 1
+                        n[l] += pw[t,k]
                         if popunemprightused[t,k]<=0.51:
-                            keskikesto[l,0] += 1
+                            keskikesto[l,0] += pw[t,k]
                         elif popunemprightused[t,k]<=1.01:
-                            keskikesto[l,1] += 1
+                            keskikesto[l,1] += pw[t,k]
                         elif popunemprightused[t,k]<=1.51:
-                            keskikesto[l,2] += 1
+                            keskikesto[l,2] += pw[t,k]
                         elif popunemprightused[t,k]<=2.01:
-                            keskikesto[l,3] += 1
+                            keskikesto[l,3] += pw[t,k]
                         else:
-                            keskikesto[l,4] += 1
+                            keskikesto[l,4] += pw[t,k]
 
         for k in range(5):
-            keskikesto[k,:] /= max(1,n[k])
+            keskikesto[k,:] /= n[k] if n[k]>0 else 1.0
 
         if return_q:
             return self.empdur_to_dict(keskikesto)
@@ -5726,6 +5782,7 @@ class EpisodeStats():
         keskikesto = np.zeros((5,5)) # 20-29, 30-39, 40-49, 50-59, 60-69, vastaa TYJin tilastoa
         n = np.zeros(5)
 
+        pw = self.get_pop_weights() # ryhmäpainot (aika,henkilö)
         for k in range(self.n_pop):
             # rivi 0 (18,0 v) jää tallentamatta; aloitetaan ensimmäisestä tallennetusta rivistä
             prev_state=popempstate[1,k]
@@ -5746,17 +5803,17 @@ class EpisodeStats():
                             if l is None:
                                 continue
 
-                            n[l] += 1
+                            n[l] += pw[t,k]
                             if duration<=0.51:
-                                keskikesto[l,0] += 1
+                                keskikesto[l,0] += pw[t,k]
                             elif duration<=1.01:
-                                keskikesto[l,1] += 1
+                                keskikesto[l,1] += pw[t,k]
                             elif duration<=1.51:
-                                keskikesto[l,2] += 1
+                                keskikesto[l,2] += pw[t,k]
                             elif duration<=2.01:
-                                keskikesto[l,3] += 1
+                                keskikesto[l,3] += pw[t,k]
                             else:
-                                keskikesto[l,4] += 1
+                                keskikesto[l,4] += pw[t,k]
                         elif prev_state not in unempset and popempstate[t,k] in unempset:
                             prev_trans=t
                             prev_state=popempstate[t,k]
@@ -5765,7 +5822,7 @@ class EpisodeStats():
                             prev_trans=t
 
         for k in range(5):
-            keskikesto[k,:] /= max(1,n[k])
+            keskikesto[k,:] /= n[k] if n[k]>0 else 1.0
 
         if return_q:
             return self.empdur_to_dict(keskikesto)
@@ -5799,6 +5856,7 @@ class EpisodeStats():
         if popempstate is None:
             popempstate=self.popempstate
 
+        pw = self.get_pop_weights() # ryhmäpainot (aika,henkilö)
         for k in range(self.n_pop):
             # rivi 0 (18,0 v) jää tallentamatta; aloitetaan ensimmäisestä tallennetusta rivistä
             prev_state=popempstate[1,k]
@@ -5808,10 +5866,10 @@ class EpisodeStats():
                 if age<=max_age:
                     if popempstate[t,k]!=prev_state:
                         if prev_state in unempset and popempstate[t,k] in empset:
-                            tyoll_virta[t] += 1
+                            tyoll_virta[t] += pw[t,k]
                             prev_state=popempstate[t,k]
                         elif prev_state in empset and popempstate[t,k] in unempset:
-                            tyot_virta[t] += 1
+                            tyot_virta[t] += pw[t,k]
                             prev_state=popempstate[t,k]
                         else: # some other state
                             prev_state=popempstate[t,k]
@@ -5822,8 +5880,8 @@ class EpisodeStats():
         '''
         Laskee työllistyneiden osuuden eri aikoina
         '''
-        tyoll_distrib=[]
-        tyoll_distrib_bu=[]
+        tyoll_distrib=Jakauma()
+        tyoll_distrib_bu=Jakauma()
         unempset=[]
 
         if tmtuki:
@@ -5847,6 +5905,7 @@ class EpisodeStats():
             popempstate=self.popempstate
             popunemprightleft=self.popunemprightleft
 
+        pw = self.get_pop_weights() # ryhmäpainot (aika,henkilö)
         for k in range(self.n_pop):
             # rivi 0 (18,0 v) jää tallentamatta ja on nolla; aloitetaan ensimmäisestä tallennetusta rivistä
             prev_state=popempstate[1,k]
@@ -5856,8 +5915,8 @@ class EpisodeStats():
                 if age<=max_age:
                     if popempstate[t,k]!=prev_state:
                         if prev_state in unempset and popempstate[t,k] in empset:
-                            tyoll_distrib.append((t-prev_trans)*self.timestep)
-                            tyoll_distrib_bu.append(popunemprightleft[t,k])
+                            tyoll_distrib.lisaa((t-prev_trans)*self.timestep,pw[t,k])
+                            tyoll_distrib_bu.lisaa(popunemprightleft[t,k],pw[t,k])
                             prev_state=popempstate[t,k]
                             prev_trans=t
                         elif prev_state in unempset and popempstate[t,k] in unempset: # sama työttömyysjakso jatkuu
@@ -5872,8 +5931,8 @@ class EpisodeStats():
         '''
         Laskee työllistyneiden osuuden eri aikoina
         '''
-        tyoll_distrib=[]
-        tyoll_distrib_bu=[]
+        tyoll_distrib=Jakauma()
+        tyoll_distrib_bu=Jakauma()
         unempset=[]
 
         if tmtuki:
@@ -5897,6 +5956,7 @@ class EpisodeStats():
             popempstate=self.popempstate
             popunemprightleft=self.popunemprightleft
 
+        pw = self.get_pop_weights() # ryhmäpainot (aika,henkilö)
         for k in range(self.n_pop):
             # rivi 0 (18,0 v) jää tallentamatta; aloitetaan ensimmäisestä tallennetusta rivistä
             prev_state=popempstate[1,k]
@@ -5907,8 +5967,8 @@ class EpisodeStats():
                 if age<=max_age:
                     if popempstate[t,k]!=prev_state:
                         if prev_state in unempset and popempstate[t,k] in empset:
-                            tyoll_distrib.append((t-prev_trans)*self.timestep)
-                            tyoll_distrib_bu.append(popunemprightleft[t,k])
+                            tyoll_distrib.lisaa((t-prev_trans)*self.timestep,pw[t,k])
+                            tyoll_distrib_bu.lisaa(popunemprightleft[t,k],pw[t,k])
                             prev_state=popempstate[t,k]
                             prev_trans=t
                         else: # some other state
@@ -5926,7 +5986,7 @@ class EpisodeStats():
         '''
         computes the disribution of employment and unemployment spells
         '''
-        unemp_distrib=[]
+        unemp_distrib=Jakauma()
         unempset=[]
 
         if putki:
@@ -5942,6 +6002,7 @@ class EpisodeStats():
 
         unempset=set(unempset)
 
+        pw = self.get_pop_weights() # ryhmäpainot (aika,henkilö)
         for k in range(self.n_pop):
             # rivi 0 (18,0 v) jää tallentamatta; aloitetaan ensimmäisestä tallennetusta rivistä
             prev_state=popempstate[1,k]
@@ -5951,7 +6012,7 @@ class EpisodeStats():
                 if age<=max_age:
                     if popempstate[t,k]!=prev_state:
                         if prev_state not in unempset and popempstate[t,k] in unempset:
-                            unemp_distrib.append(self.infostats_unempwagebasis_acc[t,k])
+                            unemp_distrib.lisaa(self.infostats_unempwagebasis_acc[t,k],pw[t,k])
                     prev_state=popempstate[t,k]
 
         return unemp_distrib
@@ -5960,9 +6021,9 @@ class EpisodeStats():
         '''
         computes the disribution of employment and unemployment spells
         '''
-        unemp_distrib=[]
-        unemp_distrib_bu=[]
-        emp_distrib=[]
+        unemp_distrib=Jakauma()
+        unemp_distrib_bu=Jakauma()
+        emp_distrib=Jakauma()
         unempset=[]
 
         if tmtuki:
@@ -5986,6 +6047,7 @@ class EpisodeStats():
         empset=set([1,10])
         unempset=set(unempset)
 
+        pw = self.get_pop_weights() # ryhmäpainot (aika,henkilö)
         for k in range(self.n_pop):
             # rivi 0 (18,0 v) jää tallentamatta ja on nolla; aloitetaan ensimmäisestä tallennetusta rivistä
             prev_state=popempstate[1,k]
@@ -5995,15 +6057,15 @@ class EpisodeStats():
                 if age<=max_age:
                     if popempstate[t,k]!=prev_state:
                         if prev_state in unempset and popempstate[t,k] not in unempset:
-                            unemp_distrib.append((t-prev_trans)*self.timestep)
-                            unemp_distrib_bu.append(popunemprightleft[t,k])
+                            unemp_distrib.lisaa((t-prev_trans)*self.timestep,pw[t,k])
+                            unemp_distrib_bu.lisaa(popunemprightleft[t,k],pw[t,k])
 
                             prev_state=popempstate[t,k]
                             prev_trans=t
                         elif prev_state in unempset and popempstate[t,k] in unempset: # sama työttömyysjakso jatkuu
                             prev_state=popempstate[t,k]
                         elif prev_state in empset and popempstate[t,k] not in unempset:
-                            emp_distrib.append((t-prev_trans)*self.timestep)
+                            emp_distrib.lisaa((t-prev_trans)*self.timestep,pw[t,k])
                             prev_state=popempstate[t,k]
                             prev_trans=t
                         else: # some other state
@@ -6019,9 +6081,9 @@ class EpisodeStats():
 
         mikä ero?
         '''
-        unemp_distrib=[]
-        unemp_distrib_bu=[]
-        emp_distrib=[]
+        unemp_distrib=Jakauma()
+        unemp_distrib_bu=Jakauma()
+        emp_distrib=Jakauma()
         unempset=[]
 
         if tmtuki:
@@ -6052,6 +6114,7 @@ class EpisodeStats():
         not_unempset_large = full_set - unempset_large
         not_unempset = full_set - unempset
 
+        pw = self.get_pop_weights() # ryhmäpainot (aika,henkilö)
         for k in range(self.n_pop):
             # rivi 0 (18,0 v) jää tallentamatta; aloitetaan ensimmäisestä tallennetusta rivistä
             prev_state = popempstate[1,k]
@@ -6062,21 +6125,21 @@ class EpisodeStats():
                 if age <= max_age:                    
                     if popempstate[t,k] != prev_state:
                         if prev_state in unempset and popempstate[t,k] in not_unempset_large:
-                            unemp_distrib.append((t-prev_trans)*self.timestep)
-                            unemp_distrib_bu.append(popunemprightleft[t,k])
+                            unemp_distrib.lisaa((t-prev_trans)*self.timestep,pw[t,k])
+                            unemp_distrib_bu.lisaa(popunemprightleft[t,k],pw[t,k])
                             prev_state = popempstate[t,k]
                             prev_trans = t
                             start_unemp = False
                         elif prev_state in unempset and popempstate[t,k] in unempset_large:
                             start_unemp = True
                         elif start_unemp and prev_state in unempset_large and popempstate[t,k] in not_unempset and popempstate[t,k] in unempset_large:
-                            unemp_distrib.append((t-prev_trans)*self.timestep)
-                            unemp_distrib_bu.append(popunemprightleft[t,k])
+                            unemp_distrib.lisaa((t-prev_trans)*self.timestep,pw[t,k])
+                            unemp_distrib_bu.lisaa(popunemprightleft[t,k],pw[t,k])
                             prev_state = popempstate[t,k]
                             prev_trans = t
                             start_unemp = False
                         elif prev_state in empset and popempstate[t,k] in not_unempset_large:
-                            emp_distrib.append((t-prev_trans)*self.timestep)
+                            emp_distrib.lisaa((t-prev_trans)*self.timestep,pw[t,k])
                             prev_state = popempstate[t,k]
                             prev_trans = t
                             start_unemp = False

@@ -543,7 +543,10 @@ class runner_stablebaselines3():
         savefile=args['simfile']+'_rank_'+str(rank)
 
         seed = 20_000 + rank*100 # must not be identical to train seed
-        envlist = [lambda: make_env(args['environment'],seed+i,kwargs=kwargs) for i in range(1)]
+        # parametrit tulostaa vain prosessin 0 simulointiympäristö (ellei silent), muut ympäristöt ovat hiljaa
+        silent_kwargs = dict(kwargs,silent=True)
+        env_kwargs = kwargs if rank==0 else silent_kwargs
+        envlist = [lambda: make_env(args['environment'],seed+i,kwargs=env_kwargs) for i in range(1)]
         env = DummyVecEnv(envlist)
 
         if rank==0:
@@ -577,7 +580,7 @@ class runner_stablebaselines3():
             if render:
                 env.render()
 
-        epienv = gym.make(args['environment'],kwargs=kwargs) # make a local (unshared) environment
+        epienv = gym.make(args['environment'],kwargs=silent_kwargs) # make a local (unshared) environment
         episodestats = SimStats(args['timestep'],args['n_time'],args['n_employment'],n_pop_single,
                             epienv,args['minimal'],args['min_age'],args['max_age'],args['min_retirementage'],
                             version=args['version'],params=args['gym_kwargs'],year=args['year'],gamma=args['gamma'],

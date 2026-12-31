@@ -17,6 +17,7 @@ from tabulate import tabulate
 import pandas as pd
 from tqdm.auto import tqdm # notebookissa widget, skriptissä tekstipalkki
 from .episodestats import EpisodeStats
+from .utils_v3 import Jakauma,jakauman_painot
 import fin_benefits
     
 class SimStats(EpisodeStats):
@@ -58,8 +59,8 @@ class SimStats(EpisodeStats):
         unemp_lastdur=np.zeros((n_runs,5,5))
         agg_netincome=np.zeros(n_runs)
         agg_equivalent_netincome=np.zeros(n_runs)
-        alives=np.zeros((n_runs,self.n_time),dtype = np.int64)
-        galives=np.zeros((n_runs,self.n_time,self.n_groups),dtype = np.int64)
+        alives=np.zeros((n_runs,self.n_time),dtype = np.float64) # painotettuna ei kokonaislukuja
+        galives=np.zeros((n_runs,self.n_time,self.n_groups),dtype = np.float64)
         agg_alives = np.zeros((self.n_time,1),dtype = np.float64)
         agg_empstate = np.zeros((self.n_time,self.n_states),dtype = np.float64)
         agg_galives = np.zeros((self.n_time,self.n_groups),dtype = np.float64)
@@ -67,9 +68,9 @@ class SimStats(EpisodeStats):
         pt_agg = np.zeros((n_runs,6),dtype = np.float64)
         pt_agegroup = np.zeros((n_runs,self.n_time,6),dtype = np.float64)
 
-        unemp_distrib,emp_distrib,unemp_distrib_bu = [],[],[]
-        unemp_basis_distrib = []
-        tyoll_distrib,tyoll_distrib_bu = [],[]
+        unemp_distrib,emp_distrib,unemp_distrib_bu = Jakauma(),Jakauma(),Jakauma()
+        unemp_basis_distrib = Jakauma()
+        tyoll_distrib,tyoll_distrib_bu = Jakauma(),Jakauma()
         budget,htv_budget,participants = None,None,None
 
         include_ansiosid = True
@@ -288,8 +289,8 @@ class SimStats(EpisodeStats):
         dset = f.create_dataset('emp_tyottomat', data=emp_tyottomat, dtype='float64')
         dset = f.create_dataset('emp_tyottomat_osuus', data=emp_tyottomat_osuus, dtype='float64')
         dset = f.create_dataset('emp_htv', data=emp_htv, dtype='float64')
-        dset = f.create_dataset('emps', data=emps, dtype='int64')
-        dset = f.create_dataset('gemps', data=gempstate, dtype='int64')
+        dset = f.create_dataset('emps', data=emps, dtype='float64')
+        dset = f.create_dataset('gemps', data=gempstate, dtype='float64')
         dset = f.create_dataset('best_rew', data=best_rew, dtype='float64')
         dset = f.create_dataset('best_emp', data=best_emp, dtype='float64')
         dset = f.create_dataset('unemp_distrib', data=unemp_distrib, dtype='float64')
@@ -298,6 +299,9 @@ class SimStats(EpisodeStats):
         dset = f.create_dataset('unemp_basis_distrib', data=unemp_basis_distrib, dtype='float64')
         dset = f.create_dataset('tyoll_distrib', data=tyoll_distrib, dtype='float64')
         dset = f.create_dataset('tyoll_distrib_bu', data=tyoll_distrib_bu, dtype='float64')
+        for nimi,x in (('unemp_distrib',unemp_distrib),('emp_distrib',emp_distrib),('unemp_distrib_bu',unemp_distrib_bu),
+                       ('unemp_basis_distrib',unemp_basis_distrib),('tyoll_distrib',tyoll_distrib),('tyoll_distrib_bu',tyoll_distrib_bu)):
+            dset = f.create_dataset(nimi+'_painot', data=jakauman_painot(x), dtype='float64') # havaintojen ryhmäpainot
         dset = f.create_dataset('tyoll_virta', data=tyoll_virta, dtype='float64')
         dset = f.create_dataset('tyot_virta', data=tyot_virta, dtype='float64')
         dset = f.create_dataset('tyot_virta_ansiosid', data=tyot_virta_ansiosid, dtype='float64')
@@ -306,8 +310,8 @@ class SimStats(EpisodeStats):
         dset = f.create_dataset('unemp_lastdur', data=unemp_lastdur, dtype='float64')
         dset = f.create_dataset('agg_netincome', data=agg_netincome, dtype='float64')
         dset = f.create_dataset('agg_equivalent_netincome', data=agg_equivalent_netincome, dtype='float64')
-        dset = f.create_dataset('alives', data=alives, dtype='int64')
-        dset = f.create_dataset('galives', data=galives, dtype='int64')
+        dset = f.create_dataset('alives', data=alives, dtype='float64')
+        dset = f.create_dataset('galives', data=galives, dtype='float64')
         dset = f.create_dataset('agg_empstate', data=agg_empstate, dtype='float64')
         dset = f.create_dataset('agg_gempstate', data=agg_gempstate, dtype='float64')
         dset = f.create_dataset('agg_alives', data=agg_alives, dtype='float64')
@@ -432,6 +436,13 @@ class SimStats(EpisodeStats):
             unemp_basis_distrib = f['unemp_basis_distrib'][()]
         else:
             unemp_basis_distrib = np.zeros((self.n_time,self.n_pop))
+
+        # ryhmäpainot (puuttuvat vanhoista tiedostoista, jolloin kaikkien havaintojen paino on 1)
+        def painoilla(nimi,x):
+            return Jakauma(x,f[nimi+'_painot'][()]) if nimi+'_painot' in f else x
+        unemp_distrib,emp_distrib = painoilla('unemp_distrib',unemp_distrib),painoilla('emp_distrib',emp_distrib)
+        unemp_distrib_bu,unemp_basis_distrib = painoilla('unemp_distrib_bu',unemp_distrib_bu),painoilla('unemp_basis_distrib',unemp_basis_distrib)
+        tyoll_distrib,tyoll_distrib_bu = painoilla('tyoll_distrib',tyoll_distrib),painoilla('tyoll_distrib_bu',tyoll_distrib_bu)
 
         f.close()
 
