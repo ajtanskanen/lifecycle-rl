@@ -124,6 +124,7 @@ class Lifecycle():
                 'reset_exploration_ratio': self.exploration_ratio,
                 'additional_income_tax': self.additional_income_tax,
                 'additional_tyel_premium': self.additional_tyel_premium, 
+                'additional_paivarahamaksu': self.additional_paivarahamaksu,
                 'additional_income_tax_high': self.additional_income_tax_high,
                 'additional_kunnallisvero': self.additional_kunnallisvero,
                 'additional_vat': self.additional_vat,
@@ -143,6 +144,8 @@ class Lifecycle():
                 'retage70': self.retage70,
                 'tulevaaika70': self.tulevaaika70,
                 'eak70': self.eak70,
+                'yleinen_ansioturva': self.yleinen_ansioturva,
+                'kuntoutus': self.kuntoutus,
                 'wealth': self.include_wealth,
                 'year': self.year,
                 'r_mean': self.r_mean,
@@ -315,6 +318,7 @@ class Lifecycle():
         self.osittainen_perustulo=True
         self.additional_income_tax=0.0
         self.additional_tyel_premium=0.0
+        self.additional_paivarahamaksu=0.0
         self.additional_kunnallisvero=0.0
         self.additional_income_tax_high=0.0
         self.additional_vat=0.0
@@ -342,6 +346,8 @@ class Lifecycle():
         self.retage70 = 0
         self.tulevaaika70 = True
         self.eak70 = True
+        self.kuntoutus = 0 # tk-siirtymän puolittava kuntoutus: 1 = kaikki, 2 = alle 55-vuotiaat
+        self.yleinen_ansioturva = False # universaali työttömyysturva
         
         self.random_returns=False
         self.r_mean=0.0
@@ -370,6 +376,12 @@ class Lifecycle():
             elif key=='tulevaaika70':
                 if value is not None:
                     self.tulevaaika70=value                    
+            elif key=='kuntoutus': # 1 = kaikki, 2 = alle 55-vuotiaat
+                if value is not None:
+                    self.kuntoutus=int(value)
+            elif key=='yleinen_ansioturva':
+                if value is not None:
+                    self.yleinen_ansioturva=value
             elif key=='eak70':
                 if value is not None:
                     self.eak70=value
@@ -425,6 +437,9 @@ class Lifecycle():
             elif key=='additional_tyel_premium':
                 if value is not None:
                     self.additional_tyel_premium=value
+            elif key=='additional_paivarahamaksu': # työntekijän sairausvakuutuksen päivärahamaksun muutos
+                if value is not None:
+                    self.additional_paivarahamaksu=value
             elif key=='additional_kunnallisvero':
                 if value is not None:
                     self.additional_kunnallisvero=value
