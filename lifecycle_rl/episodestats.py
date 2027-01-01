@@ -6074,6 +6074,53 @@ class EpisodeStats():
 
         return unemp_distrib,emp_distrib,unemp_distrib_bu
 
+    def comp_tmtuki_kestot(self,rajat=(2,5,10),min_obs=30):
+        '''
+        Osuus työmarkkinatuella (tila 13) olevista, joiden yhtäjaksoinen työttömyys on kestänyt yli rajat vuotta, ikävuosittain.
+
+        Kestoon lasketaan ansiosidonnainen, lisäpäivät ja työmarkkinatuki (tilat 0, 4 ja 13). Sairauspäiväraha ilman
+        työsuhdetta (tila 17) ei katkaise jaksoa mutta ei myöskään kerrytä kestoa. Muu tila nollaa keston.
+        Henkilöt painotetaan iän ja ryhmän mukaan. Ikävuosi on nan, jos siinä (erittelyssä: ryhmässä) on alle min_obs havaintoa.
+        Osuudet eritellään myös sen mukaan, alkoiko jakso ansiosidonnaiselta (tilat 0 ja 4) vai työmarkkinatuelta (13).
+        Erittelyssä jakaja on kunkin ryhmän oma koko eli työmarkkinatuella olevat, joiden jakso alkoi samalta etuudelta.
+        Palauttaa (ikävuodet, osuudet[ikä,raja], osuudet_alku[ikä,raja,alku]), alku 0 = ansiosidonnainen, 1 = työmarkkinatuki.
+        '''
+        pop = np.asarray(self.popempstate)
+        n_time = min(pop.shape[0],self.n_time)
+        paino = np.asarray(self.get_scalex())[:n_time,:1]*self.get_pop_weights(np.arange(n_time))
+        ika = np.floor(self.min_age+np.arange(n_time)*self.timestep+1e-6).astype(int)
+        iat = np.arange(ika[0],ika[-1]+1)
+        yli = np.zeros((len(iat),len(rajat),2))
+        kaikki = np.zeros((len(iat),2)) # työmarkkinatuella olevat alkuetuuden mukaan
+        n_obs = np.zeros((len(iat),2))
+        kesto = np.zeros(pop.shape[1],dtype=int) # askelia työttömänä nykyisessä jaksossa
+        alku_tmt = np.zeros(pop.shape[1],dtype=bool) # alkoiko nykyinen jakso työmarkkinatuelta
+        # rivi 0 (18,0 v) jää tallentamatta ja on nolla; aloitetaan ensimmäisestä tallennetusta rivistä
+        for t in range(1,n_time):
+            tila = pop[t]
+            tyoton = np.isin(tila,(0,4,13))
+            tauko = (tila==self.sickleave_nonwork_state) if self.sickleave_nonwork_state is not None else np.zeros_like(tyoton)
+            tm = tila==13
+            alku_tmt = np.where(tyoton & (kesto==0),tm,alku_tmt)
+            kesto = np.where(tyoton,kesto+1,np.where(tauko,kesto,0))
+            k = ika[t]-iat[0]
+            for a,ryhma in enumerate((tm & ~alku_tmt,tm & alku_tmt)):
+                kaikki[k,a] += paino[t,ryhma].sum()
+                n_obs[k,a] += ryhma.sum()
+            for j,raja in enumerate(rajat):
+                pitka = tm & (kesto*self.timestep>raja+1e-6)
+                yli[k,j,0] += paino[t,pitka & ~alku_tmt].sum()
+                yli[k,j,1] += paino[t,pitka & alku_tmt].sum()
+
+        def osuus(osa,koko,n):
+            ok = (n>=min_obs) & (koko>0)
+            return np.where(ok[:,None],osa/np.where(ok,koko,1.0)[:,None],np.nan)
+
+        osuudet = osuus(yli.sum(axis=2),kaikki.sum(axis=1),n_obs.sum(axis=1))
+        osuudet_alku = np.stack([osuus(yli[:,:,a],kaikki[:,a],n_obs[:,a]) for a in (0,1)],axis=2)
+
+        return iat,osuudet,osuudet_alku
+
     def comp_empdistribs_v2(self,popempstate=None,popunemprightleft=None,putki=True,tmtuki=True,laaja=False,outsider=False,ansiosid=True,tyott=False,max_age=100,filter=400):
         '''
         Työttömien siirtyminen pois työttömyydestä ensimmäistä kertaa

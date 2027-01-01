@@ -674,6 +674,7 @@ class PlotStats():
         self.plot_emp(figname = figname,palette_EK = palette_EK)
         if self.episodestats.save_pop: # taustan mukaan eriteltynä tarvitaan henkilötason tiedot
             self.plot_emp_by_background(figname = figname,palette_EK = palette_EK)
+            self.plot_emp_foreign(figname = figname)
         if self.version in self.complex_models:
             # pareittain: sukupuolittain | ryhmittäin, sinkut ja parit | sukupuolittain
             self.plot_pair(lambda ax: self.plot_gender_emp(ax = ax),lambda ax: self.plot_group_emp(ax = ax),
@@ -2459,25 +2460,29 @@ class PlotStats():
         '''
         Työvoiman ulkopuolella olevat ja sairauspäivärahalla olevat kahden paneelin kuvioina:
         (1) ulkopuolella sis. kht | ilman vanhempainvapaita, (2) ulkopuolella sukupuolittain | sv-päivärahalla.
-        Mukana ei isyysvapaat, opiskelijat, armeijassa olevat eikä alle 3 kk kestäneet äitiysvapaat.
+        Mukana ei opiskelijat eikä armeijassa olevat. Ulkopuolisiin sis. kht luetaan kuten havainnossa ja intensiteettien
+        kalibroinnissa (get_muut) outsiderit, kotihoidontuki sekä vanhempainvapaalla ja sairauspäivärahalla ilman
+        työsuhdetta olevat; työsuhteesta vapaalla olevat ovat työllisiä.
         '''
         e = self.episodestats
         x = np.linspace(self.min_age,self.max_age,self.n_time)
         obs = 100*self.empstats.outsider_stats()
+        ulko_tilat = [11,7]+[t for t in (getattr(e,nimi,None) for nimi in
+                      ('motherleave_nonwork_state','sickleave_nonwork_state','fatherleave_nonwork_state')) if t is not None]
         naisia = np.sum(e.galive[:,3:6],1,keepdims = True)
         miehia = np.sum(e.galive[:,0:3],1,keepdims = True)
         sv = e.sickleave_states
 
         def ulk_kht(ax):
-            outsiders = e.empstate[:,11]+e.empstate[:,7]
-            ax.plot(x[1:],100*outsiders[1:]/e.alive[1:,0],label = 'työvoiman ulkopuolella, ei opiskelija, sis. kht')
+            outsiders = np.sum(e.empstate[:,ulko_tilat],axis = 1)
+            ax.plot(x[1:],100*outsiders[1:]/e.alive[1:,0],label = 'työvoiman ulkopuolella, ei opiskelija, sis. kht ja vapaat ilman työsuhdetta')
             ax.plot(x[1:],obs[1:],label = 'havainto')
         def ulk(ax):
             ax.plot(x,100*e.empstate[:,11]/e.alive[:,0],label = 'työvoiman ulkopuolella, ei opiskelija, ei vanh.vapaat')
             ax.plot(x,obs,label = 'havainto')
         def ulk_sp(ax):
-            ax.plot(x,100*np.sum(e.gempstate[:,11,3:6]+e.gempstate[:,7,3:6],1,keepdims = True)/naisia,label = 'työvoiman ulkopuolella, naiset')
-            ax.plot(x,100*np.sum(e.gempstate[:,11,0:3]+e.gempstate[:,7,0:3],1,keepdims = True)/miehia,label = 'työvoiman ulkopuolella, miehet')
+            ax.plot(x,100*np.sum(e.gempstate[:,ulko_tilat,3:6],axis = (1,2))[:,None]/naisia,label = 'työvoiman ulkopuolella, naiset')
+            ax.plot(x,100*np.sum(e.gempstate[:,ulko_tilat,0:3],axis = (1,2))[:,None]/miehia,label = 'työvoiman ulkopuolella, miehet')
             ax.plot(x,100*self.empstats.outsider_stats(g = 1),label = self.labels['havainto, naiset'])
             ax.plot(x,100*self.empstats.outsider_stats(g = 2),label = self.labels['havainto, miehet'])
         def svraha(ax):
@@ -3000,6 +3005,101 @@ class PlotStats():
         print(f'Työllisyysaste {min_age}-{max_age}-vuotiaista (%) taustan ja sukupuolen mukaan; '
               f'TVT = työvoimatutkimus (Tilastokeskus 15bm, {min(max(self.year,2023),2025)})')
         print(tabulate(df.T, headers = 'keys', tablefmt = 'psql', floatfmt = ".1f"))
+
+    def comp_tyoaika_tausta(self,min_age = 20,max_age = 64) -> dict:
+        '''
+        Työssä olevien (tilat 1, 8, 9 ja 10) työaikajakauma taustan ja sukupuolen mukaan iässä min_age..max_age, painotettuna
+        ikä- ja ryhmäpainoin. Palauttaa dictin (tausta,sukupuoli) -> (jakauma [%] työajoille 8,16,...,48 h, keskityöaika [h]),
+        tausta 'ulk' | 'suom'. Tyhjä, jos taustaa tai yksilötason työaikoja ei ole tallennettu.
+        '''
+        e = self.episodestats
+        imm,pt_act = getattr(e,'popimmigrant',None),getattr(e,'infostats_pop_pt_act',None)
+        if not getattr(e,'save_pop',False) or imm is None or pt_act is None or not np.any(imm > 0):
+            return {}
+        ika = self.min_age+np.arange(e.popempstate.shape[0])*self.timestep
+        rivit = np.flatnonzero((ika >= min_age) & (ika < max_age+1))
+        emp = e.popempstate[rivit]
+        n = emp.shape[1]
+        # työaikaluokka 0-5 kuten comp_tyoaika_lapset: osa-aikatyössä (8,10) 8-24 h, kokoaikatyössä (1,9) 32-48 h; muut negatiivisia
+        luokka = np.where(np.isin(emp,[8,10]),0,np.where(np.isin(emp,[1,9]),3,-10))+pt_act[rivit,:n].astype(int)
+        paino = np.asarray(e.get_scalex())[rivit,:1]*e.get_pop_weights()[rivit,:n]
+        tunnit = np.arange(8,49,8)
+        ulk,naiset = imm[:n] > 0,e.infostats_group[:n,0] >= 3
+        tulos = {}
+        for tausta,tm in (('ulk',ulk),('suom',~ulk)):
+            for sukupuoli,sm in (('miehet',~naiset),('naiset',naiset)):
+                lk,w = luokka[:,tm & sm],paino[:,tm & sm]
+                lkm = np.bincount(lk[lk >= 0],weights = w[lk >= 0],minlength = 6)
+                summa = np.sum(lkm)
+                tulos[tausta,sukupuoli] = (100*lkm/summa,np.sum(tunnit*lkm)/summa) if summa > 0 else (np.full(6,np.nan),np.nan)
+        return tulos
+
+    def plot_emp_foreign(self,figname = None,min_age = 20,max_age = 64):
+        '''
+        Ulkomaalaistaustaisten työskentely sukupuolittain, vertailuna suomalaistaustaiset:
+        (1) työllisyysaste iän mukaan | työllisyysaste iässä min_age..max_age verrattuna työvoimatutkimukseen
+        (2) työssä olevien viikkotyöaika, miehet | naiset.
+        Selitys tulostetaan ennen kuvia. Vain, jos mallissa on taustatieto.
+        '''
+        e = self.episodestats
+        q = e.comp_emprate_by_background(min_age,max_age) if hasattr(e,'comp_emprate_by_background') else {}
+        if not q:
+            return
+        stat = self.empstats.stat_emprate_by_background()
+        tyoaika = self.comp_tyoaika_tausta(min_age,max_age)
+        taustat = (('ulk','ulkomaalaistaustaiset','-'),('suom','suomalaistaustaiset','--'))
+        varit = {'miehet': 'tab:blue','naiset': 'tab:orange'}
+        tvt = min(max(self.year,2023),2025)
+
+        print_html('<h3>Ulkomaalaistaustaisten työskentely</h3>'
+                   f'<p>Ensimmäinen kuvapari kertoo, kuinka suuri osa on työllisiä.</p><ul>'
+                   '<li><b>Vasemmalla</b> on työllisyysaste iän mukaan. Yhtenäinen viiva on ulkomaalaistaustaiset, katkoviiva suomalaistaustaiset.</li>'
+                   f'<li><b>Oikealla</b> on {min_age}-{max_age}-vuotiaiden työllisyysaste mallissa ja työvoimatutkimuksessa '
+                   f'(Tilastokeskus 15bm, {tvt}).</li></ul>'
+                   +(f'<p>Toinen kuvapari näyttää työssä olevien {min_age}-{max_age}-vuotiaiden viikkotyöajan. Pylväät summautuvat '
+                     'kussakin ryhmässä sataan prosenttiin.</p>' if tyoaika else '')
+                   +'<p>Työllisiin luetaan myös työsuhteesta vanhempainvapaalla ja sairauspäivärahalla olevat. Ulkomaalaistaustaisia on '
+                   'simuloinnissa vähän, joten yksittäisen ikävuoden luku vaihtelee satunnaisesti.</p>')
+
+        def ika(ax):
+            for tausta,nimi,ls in taustat:
+                for sukupuoli,vari in varit.items():
+                    ax.plot(q['ages'],q['profile'][(tausta,sukupuoli)],ls = ls,color = vari,alpha = 1.0 if tausta=='ulk' else 0.6,
+                            label = f'{nimi}, {sukupuoli}')
+            ax.set_xlim([self.min_age,min(self.max_age,70)])
+            ax.set_ylim([0,100])
+            ax.set_xlabel(self.labels['age'])
+            ax.set_ylabel(self.labels['tyollisyysaste %'])
+            ax.legend(fontsize = 8)
+        def taso(ax):
+            ryhmat = [(tausta,sukupuoli) for tausta,_,_ in taustat for sukupuoli in ('miehet','naiset','kaikki')]
+            x = np.arange(len(ryhmat))+np.repeat([0,0.5],3)
+            for siirto,arvot,nimi,vari in ((-0.2,q['rate'],'malli','tab:blue'),(0.2,stat,f'työvoimatutkimus {tvt}','tab:gray')):
+                pylvaat = ax.bar(x+siirto,[arvot[r] for r in ryhmat],width = 0.4,label = nimi,color = vari)
+                ax.bar_label(pylvaat,fmt = '%.0f',fontsize = 8)
+            ax.set_xticks(x)
+            ax.set_xticklabels([('ulkomaalaist.' if tausta=='ulk' else 'suomalaist.')+'\n'+sukupuoli for tausta,sukupuoli in ryhmat],fontsize = 8)
+            ax.set_ylim([0,100])
+            ax.set_ylabel(self.labels['tyollisyysaste %'])
+            ax.legend(fontsize = 8)
+        self.plot_pair(ika,taso,titles = ('Työllisyysaste iän mukaan',f'Työllisyysaste, {min_age}-{max_age}-vuotiaat'),
+                       figname = None if figname is None else figname+'tyollisyysaste_ulkomaalaistaustaiset')
+
+        if tyoaika:
+            tunnit = np.arange(8,49,8)
+            def jakauma(sukupuoli):
+                def f(ax):
+                    for i,(tausta,nimi,_) in enumerate(taustat):
+                        osuus,ka = tyoaika[tausta,sukupuoli]
+                        ax.bar(tunnit+3*(i-0.5),osuus,width = 3,label = f'{nimi}, ka {ka:.1f} h',
+                               color = varit[sukupuoli],alpha = 1.0 if tausta=='ulk' else 0.45)
+                    ax.set_xticks(tunnit)
+                    ax.set_xlabel(self.labels['Työaika [h]'])
+                    ax.set_ylabel('Osuus työssä olevista [%]')
+                    ax.legend(fontsize = 8)
+                return f
+            self.plot_pair(jakauma('miehet'),jakauma('naiset'),titles = ('Viikkotyöaika, miehet','Viikkotyöaika, naiset'),sharey = True,
+                           figname = None if figname is None else figname+'tyoaika_ulkomaalaistaustaiset')
 
     def plot_savings(self):
         savings_0 = np.zeros((self.n_time,1))
@@ -4645,7 +4745,47 @@ class PlotStats():
                        '<p>Vain työmarkkinatuki (tila 13), kaikki iät. Jakso alkaa siirtymästä työmarkkinatuelle '
                        '(myös ansiosidonnaiselta) ja päättyy, kun henkilö siirtyy pois työmarkkinatuelta.</p>')
             self.plot_distrib(label = 'Jakauma tmtuki',ansiosid = False,tmtuki = True,putki = False,outsider = False)
+
+            self.plot_tmtuki_kestot(figname = figname)
         # muita: ansiosid+tmtuki ilman putkea, työvoiman ulkopuoliset (outsider = True), laaja (laaja = True)
+
+    def plot_tmtuki_kestot(self,rajat = (2,5,10),max_age = 65,figname = None):
+        '''
+        Yli rajat vuotta yhtäjaksoisesti työttömänä olleiden osuus työmarkkinatuen saajista iän mukaan;
+        vasemmalla kaikki, oikealla eriteltynä sen mukaan, millä etuudella työttömyys alkoi.
+        Vaatii save_pop-datan (popempstate).
+        '''
+        rajateksti = ', '.join(str(r) for r in rajat[:-1])+' ja '+str(rajat[-1]) if len(rajat)>1 else str(rajat[0])
+        print_html('<h3>Pitkään työttömänä olleet työmarkkinatuella</h3>'
+                   f'<p>Kuviot näyttävät iän mukaan, kuinka suuri osa työmarkkinatuen saajista on ollut työttömänä yli {rajateksti} vuotta.</p><ul>'
+                   '<li><b>Vasemmalla</b> ovat kaikki työmarkkinatuen saajat.</li>'
+                   '<li><b>Oikealla</b> saajat on jaettu kahteen ryhmään sen mukaan, alkoiko nykyinen työttömyys ansiosidonnaiselta '
+                   '(yhtenäinen viiva) vai suoraan työmarkkinatuelta (katkoviiva). Osuudet on laskettu kummankin ryhmän omista '
+                   'saajista, joten viivoja ei voi laskea yhteen. Ansiosidonnaiselta alkaneet tulevat työmarkkinatuelle yleensä '
+                   'vasta enimmäisajan täytyttyä, joten heistä suurin osa on ollut työttömänä pitkään.</li></ul>'
+                   '<p>Kesto on yhtäjaksoinen aika ansiosidonnaisella, lisäpäivillä ja työmarkkinatuella. Mukana ovat myös kesken olevat '
+                   'jaksot. Työ tai muu tila katkaisee jakson. Sairauspäiväraha ilman työsuhdetta ei katkaise jaksoa eikä kerrytä kestoa. '
+                   'Osuudet on painotettu ikä- ja ryhmäpainoin. Viiva puuttuu iästä, jossa on alle 30 havaintoa.</p>')
+        iat,osuudet,osuudet_alku = self.episodestats.comp_tmtuki_kestot(rajat = rajat)
+        m = iat<max_age
+        fig,axs = plt.subplots(1,2,figsize = (14,5),sharey = True)
+        for j,raja in enumerate(rajat):
+            axs[0].plot(iat[m],100*osuudet[m,j],color = f'C{j}',label = f'yli {raja} vuotta työttömänä')
+            axs[1].plot(iat[m],100*osuudet_alku[m,j,0],color = f'C{j}',ls = '-',label = f'yli {raja} v, alkoi ansiosidonnaiselta')
+            axs[1].plot(iat[m],100*osuudet_alku[m,j,1],color = f'C{j}',ls = '--',label = f'yli {raja} v, alkoi työmarkkinatuelta')
+        axs[0].set_title('Kaikki työmarkkinatuen saajat')
+        axs[1].set_title('Työttömyyden alkuetuuden mukaan')
+        for ax in axs:
+            ax.set_xlabel(self.labels['age'])
+            ax.set_ylim(0,100)
+            ax.legend(loc = 'upper center',bbox_to_anchor = (0.5,-0.12),ncol = 3,frameon = False,fontsize = 9)
+        axs[0].set_ylabel('osuus työmarkkinatuen saajista, %')
+        axs[1].set_ylabel('osuus ryhmän työmarkkinatuen saajista, %')
+        axs[1].tick_params(labelleft = True)
+        plt.tight_layout()
+        if figname is not None:
+            plt.savefig(figname+'tmtuki_kestot.'+self.figformat, format = self.figformat,bbox_inches = 'tight')
+        plt.show()
 
     def plot_distrib(self,label = '',plot_emp = False,plot_bu = False,ansiosid = False,tmtuki = False,putki = False,outsider = False,max_age = 500,laaja = False,max = 4,
                      figname = None,v2=False):
